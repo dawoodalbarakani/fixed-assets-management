@@ -14,6 +14,22 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: efam
+          POSTGRES_PASSWORD: efam_test_password
+          POSTGRES_DB: efam_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U efam -d efam_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgres://efam:efam_test_password@localhost:5432/efam_test
     defaults:
       run:
         working-directory: backend
