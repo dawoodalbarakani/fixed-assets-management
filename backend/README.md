@@ -93,6 +93,7 @@ The repository CI workflow runs these commands. A green CI run is required befor
 All routes below require a valid bearer token and the current `admin` role:
 
 - `GET /api/v1/admin/users?limit=50&offset=0`: list users (maximum page size 100).
+- `GET /api/v1/admin/audit-events`: query the append-only audit log by target type/ID with bounded pagination.
 - `POST /api/v1/admin/users`: create a user with a normalized username, a password of at least 12 characters, and one of the supported roles.
 - `PATCH /api/v1/admin/users/{id}`: change role and/or active status. The API prevents self-lockout and prevents demoting or disabling the last active administrator.
 - `PUT /api/v1/admin/users/{id}/password`: reset a user's password (minimum 12 characters).
@@ -107,4 +108,4 @@ Authenticated reference-data routes:
 
 User creation, role/status changes, and branch-grant replacements write an audit event in the same database transaction. Passwords are stored as Argon2 hashes. Administrators have global branch visibility; all other roles require explicit branch grants. The current-role check runs against PostgreSQL on each authenticated request.
 
-These endpoints are an initial administration foundation. Password reset/change, audit-event querying, login throttling, comprehensive integration tests, and full backend CI verification remain outstanding.
+These endpoints are an initial administration foundation. Password reset/change, login throttling, comprehensive integration tests, and a fully green backend CI run remain outstanding.
