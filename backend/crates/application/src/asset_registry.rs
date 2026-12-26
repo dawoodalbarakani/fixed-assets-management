@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub enum RegisterAssetError {
     Validation(AssetValidationError),
     DuplicateCode,
+    NotFound,
     Persistence(String),
 }
 
@@ -14,6 +15,7 @@ pub enum RegisterAssetError {
 pub trait AssetRepository: Send + Sync {
     async fn save(&self, asset: &Asset) -> Result<(), RegisterAssetError>;
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Asset>, RegisterAssetError>;
+    async fn list(&self, limit: i64, offset: i64) -> Result<Vec<Asset>, RegisterAssetError>;
 }
 
 pub struct RegisterAssetUseCase<R> { repository: R }
