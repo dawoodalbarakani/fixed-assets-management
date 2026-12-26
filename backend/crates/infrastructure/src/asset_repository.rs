@@ -1,5 +1,6 @@
 //! PostgreSQL implementation of application persistence ports.
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use efam_application::asset_registry::{AssetRepository, RegisterAssetError};
 use efam_domain::{Asset, AssetStatus};
 use sqlx::{PgPool, Row};
@@ -36,6 +37,70 @@ impl PgAssetRepository {
             .await
             .map_err(db_error)?;
         row.map(map_row).transpose()
+    }
+
+    pub async fn transition_status_scoped(
+        &self,
+        id: Uuid,
+        expected_version: i64,
+        expected_status: AssetStatus,
+        next_status: AssetStatus,
+        effective_date: NaiveDate,
+        reason: &str,
+        actor_user_id: Uuid,
+        allowed_branches: Option<Vec<Uuid>>,
+    ) -> Result<Asset, RegisterAssetError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let row = sqlx::query(
+            r#"UPDATE assets
+               SET status = $3, version = version + 1, updated_at = NOW()
+               WHERE id = $1
+                 AND version = $2
+                 AND status = $4
+                 AND ($5::uuid[] IS NULL OR branch_id = ANY($5))
+               RETURNING id, asset_code, name, category_id, branch_id, acquisition_date,
+                         available_for_use_date, original_cost, transaction_currency,
+                         residual_value, useful_life_months, status, version"#,
+        )
+        .bind(id)
+        .bind(expected_version)
+        .bind(status_to_db(next_status))
+        .bind(status_to_db(expected_status))
+        .bind(allowed_branches)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .ok_or(RegisterAssetError::Conflict)?;
+
+        let updated_asset = map_row(row)?;
+        sqlx::query(
+            r#"INSERT INTO asset_lifecycle_events
+               (id, asset_id, actor_user_id, action, from_status, to_status,
+                effective_date, reason, asset_version)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(id)
+        .bind(actor_user_id)
+        .bind(match next_status {
+            AssetStatus::Active if expected_status == AssetStatus::Draft => "activate",
+            AssetStatus::UnderMaintenance => "start_maintenance",
+            AssetStatus::Active => "complete_maintenance",
+            _ => return Err(RegisterAssetError::Persistence(
+                "unsupported lifecycle transition".to_owned(),
+            )),
+        })
+        .bind(status_to_db(expected_status))
+        .bind(status_to_db(next_status))
+        .bind(effective_date)
+        .bind(reason.trim())
+        .bind(updated_asset.version)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+
+        tx.commit().await.map_err(db_error)?;
+        Ok(updated_asset)
     }
 
     pub async fn list_scoped(
