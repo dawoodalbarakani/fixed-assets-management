@@ -22,14 +22,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Format Rust sources and export canonical files
-        run: |
-          cargo fmt --all
-          for file in $(find crates -type f -name '*.rs' | sort); do
-            echo "FORMAT_FILE:$file"
-            base64 -w0 "$file"
-            echo
-          done
+      - run: cargo fmt --all -- --check
       - run: cargo check --workspace --all-targets
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
