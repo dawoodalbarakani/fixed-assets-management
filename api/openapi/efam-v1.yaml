@@ -109,6 +109,33 @@ paths:
         "403": { description: Administrator role required }
         "404": { description: User not found }
         "409": { description: Last active administrator or self-lockout protection }
+  /admin/users/{id}/password:
+    put:
+      operationId: resetUserPassword
+      summary: Reset a user's password (administrator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { type: string, format: password, minLength: 12 }
+      responses:
+        "204": { description: Password reset }
+        "400": { description: Password does not meet policy }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "404": { description: User not found }
   /admin/users/{id}/branches:
     put:
       operationId: replaceUserBranchAccess
@@ -139,6 +166,24 @@ paths:
         "401": { description: Missing or invalid bearer token }
         "403": { description: Administrator role required }
         "404": { description: User not found }
+  /branches:
+    get:
+      operationId: listAccessibleBranches
+      summary: List active branches visible to the authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Accessible active branches }
+        "401": { description: Missing or invalid bearer token }
+  /asset-categories:
+    get:
+      operationId: listActiveAssetCategories
+      summary: List active asset categories
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Active asset categories }
+        "401": { description: Missing or invalid bearer token }
   /assets:
     post:
       operationId: registerAsset
