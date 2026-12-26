@@ -148,7 +148,7 @@ impl Asset {
             remaining -= amount;
             accumulated += amount;
             schedule.push(DepreciationPeriod {
-                period_number: index + 1,
+                period_number: next_index,
                 period_start,
                 period_end,
                 depreciation_amount: amount,
