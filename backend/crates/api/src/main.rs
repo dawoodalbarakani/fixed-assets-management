@@ -1,95 +1,75 @@
+mod assets;
 mod config;
 
 use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
 use efam_infrastructure::{
+    asset_repository::PgAssetRepository,
     database::{connect_postgres, DbPool},
     migrations::run_postgres_migrations,
 };
 use serde::Serialize;
+use std::sync::Arc;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Clone)]
-struct AppState {
-    db: DbPool,
+pub(crate) struct AppState {
+    pub(crate) db: DbPool,
+    pub(crate) assets: Arc<PgAssetRepository>,
 }
 
 #[derive(Serialize)]
-struct HealthResponse {
-    status: &'static str,
-}
+struct HealthResponse { status: &'static str }
 
 async fn live() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
 }
 
-async fn ready(
-    State(state): State<AppState>,
-) -> Result<Json<HealthResponse>, StatusCode> {
-    sqlx::query("SELECT 1")
-        .execute(&state.db)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "database readiness check failed");
-            StatusCode::SERVICE_UNAVAILABLE
-        })?;
-
+async fn ready(State(state): State<AppState>) -> Result<Json<HealthResponse>, StatusCode> {
+    sqlx::query("SELECT 1").execute(&state.db).await.map_err(|error| {
+        tracing::error!(%error, "database readiness check failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(HealthResponse { status: "ready" }))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .init();
 
     let config = config::AppConfig::from_env()?;
     let db = connect_postgres(&config.database_url, config.database_max_connections).await?;
-
     run_postgres_migrations(&db).await?;
     tracing::info!("database migrations completed");
 
-    let state = AppState { db };
+    let state = AppState {
+        assets: Arc::new(PgAssetRepository::new(db.clone())),
+        db,
+    };
     let app = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
         .route("/api/v1/health", get(live))
+        .merge(assets::router())
         .with_state(state);
 
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %config.bind_addr, "EFAM API listening");
-
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
-
+    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }
 
 async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-    };
-
+    let ctrl_c = async { tokio::signal::ctrl_c().await.expect("failed to install Ctrl+C handler"); };
     #[cfg(unix)]
     let terminate = async {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler")
-            .recv()
-            .await;
+            .expect("failed to install SIGTERM handler").recv().await;
     };
-
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
-
+    tokio::select! { _ = ctrl_c => {}, _ = terminate => {} }
     tracing::info!("shutdown signal received");
 }
