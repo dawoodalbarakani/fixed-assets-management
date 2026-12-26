@@ -32,7 +32,9 @@ PostgreSQL is the reference production database. SQLite and MySQL are declared w
 - Passwords are stored as Argon2 password hashes, never plaintext.
 - `POST /api/v1/assets`, `GET /api/v1/assets`, and `GET /api/v1/assets/{id}` require `Authorization: Bearer <token>`.
 - Asset registration is restricted to `admin` and `asset_manager`; other authenticated roles receive HTTP 403.
-- Asset reads currently allow every authenticated role.
+- Asset reads currently allow every authenticated role, but are constrained to assigned branches.
+- The administrator role has global branch access. Other users require explicit rows in `user_branch_access`.
+- The API reloads the user's active status and current role from PostgreSQL on every authenticated request. Disabling a user or changing their role therefore takes effect without waiting for JWT expiry.
 - Liveness: `GET /health/live`.
 - Readiness: `GET /health/ready` (checks the database).
 - Versioned API health route: `GET /api/v1/health`.
@@ -65,7 +67,9 @@ Use the returned token as a bearer token on protected asset endpoints.
 
 ## Authorization and deployment status
 
-PostgreSQL migrations run automatically at API startup. SQLite and MySQL are not runtime-supported yet. Role enforcement is currently limited to asset registration (admin and asset_manager); authenticated users in all roles can read assets. Branch-level authorization, user-management endpoints, password reset/change, login rate limiting/lockout, and comprehensive authorization integration tests remain outstanding. JWT claims currently carry the role captured at login, so role changes do not revoke already-issued tokens before expiry. Do not expose this API to untrusted users until the remaining controls are implemented and deployment security is reviewed.
+PostgreSQL migrations run automatically at API startup. Migration `0003_user_branch_access.sql` creates explicit user-to-branch grants. Administrators bypass branch grants; every other role receives only assets whose branch appears in its grants. The repository applies the branch predicate inside SQL queries, and inaccessible asset IDs are returned as not found.
+
+Role enforcement currently covers asset registration (admin and asset_manager); all authenticated roles can read assets within their assigned branches. User-management endpoints, safe branch-grant administration, password reset/change, login rate limiting/lockout, and comprehensive authorization integration tests remain outstanding. Do not expose this API to untrusted users until the remaining controls are implemented and deployment security is reviewed.
 
 ## Accounting requirements
 
