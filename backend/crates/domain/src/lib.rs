@@ -396,6 +396,14 @@ mod tests {
         assert_eq!(
             asset.validate_transfer(
                 Uuid::new_v4(),
+                NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+                "Move to another site",
+            ),
+            Err(AssetTransferError::EffectiveDateBeforeAvailable)
+        );
+        assert_eq!(
+            asset.validate_transfer(
+                Uuid::new_v4(),
                 NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
                 "  ",
             ),
