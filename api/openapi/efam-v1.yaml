@@ -17,10 +17,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+  /auth/login:
+    post:
+      operationId: loginWithUsernameAndPassword
+      summary: Authenticate using username and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 3, maxLength: 64 }
+                password: { type: string, format: password, minLength: 12 }
+      responses:
+        "200":
+          description: JWT bearer access token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          description: Invalid username or password
   /assets:
     post:
       operationId: registerAsset
       summary: Register a fixed asset as a draft
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -36,11 +62,15 @@ paths:
                 $ref: "#/components/schemas/Asset"
         "400":
           description: Invalid asset data
+        "401":
+          description: Missing or invalid bearer token
         "409":
           description: Asset code already exists
     get:
       operationId: listAssets
       summary: List assets using bounded offset pagination
+      security:
+        - bearerAuth: []
       parameters:
         - in: query
           name: limit
@@ -62,10 +92,14 @@ paths:
                     items: { $ref: "#/components/schemas/Asset" }
                   limit: { type: integer }
                   offset: { type: integer }
+        "401":
+          description: Missing or invalid bearer token
   /assets/{id}:
     get:
       operationId: getAsset
       summary: Get an asset by UUID
+      security:
+        - bearerAuth: []
       parameters:
         - in: path
           name: id
@@ -77,9 +111,16 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Asset" }
+        "401":
+          description: Missing or invalid bearer token
         "404":
           description: Asset not found
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     HealthResponse:
       type: object
@@ -88,6 +129,20 @@ components:
         status:
           type: string
           enum: [ok, ready]
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: Token lifetime in seconds }
+        user:
+          type: object
+          required: [id, username, role]
+          properties:
+            id: { type: string, format: uuid }
+            username: { type: string }
+            role: { type: string }
     RegisterAssetRequest:
       type: object
       additionalProperties: false
@@ -99,9 +154,9 @@ components:
         branch_id: { type: string, format: uuid }
         acquisition_date: { type: string, format: date }
         available_for_use_date: { type: string, format: date }
-        original_cost: { type: string, pattern: '^[0-9]+(\.[0-9]{1,4})?$' }
+        original_cost: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
         transaction_currency: { type: string, minLength: 3, maxLength: 3 }
-        residual_value: { type: string, pattern: '^[0-9]+(\.[0-9]{1,4})?$' }
+        residual_value: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
         useful_life_months: { type: integer, minimum: 1 }
     Asset:
       allOf:
