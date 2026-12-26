@@ -102,7 +102,9 @@ All routes below require a valid bearer token and the current `admin` role:
 Authenticated reference-data routes:
 - `GET /api/v1/branches`: list active branches visible to the caller; non-admin users only see explicitly granted branches.
 - `GET /api/v1/asset-categories`: list active asset categories.
+- `POST /api/v1/admin/branches` and `POST /api/v1/admin/asset-categories`: create branch/category records.
+- `PATCH /api/v1/admin/branches/{id}` and `PATCH /api/v1/admin/asset-categories/{id}`: activate/deactivate master data. Deactivation preserves existing asset references and prevents new asset registration against inactive records.
 
 User creation, role/status changes, and branch-grant replacements write an audit event in the same database transaction. Passwords are stored as Argon2 hashes. Administrators have global branch visibility; all other roles require explicit branch grants. The current-role check runs against PostgreSQL on each authenticated request.
 
-These endpoints are an initial administration foundation. Password reset/change, branch/category write APIs, audit-event querying, login throttling, and full PostgreSQL integration tests remain outstanding.
+These endpoints are an initial administration foundation. Password reset/change, audit-event querying, login throttling, comprehensive integration tests, and full backend CI verification remain outstanding.
