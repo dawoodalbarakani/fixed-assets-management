@@ -14,6 +14,42 @@ impl PgAssetRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// Admin callers pass None; other callers pass their explicit branch grants.
+    pub async fn find_by_id_scoped(
+        &self,
+        id: Uuid,
+        allowed_branches: Option<&[Uuid]>,
+    ) -> Result<Option<Asset>, RegisterAssetError> {
+        let query = match allowed_branches {
+            None => format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1"),
+            Some(_) => format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1 AND branch_id = ANY($2)"),
+        };
+        let mut statement = sqlx::query(&query).bind(id);
+        if let Some(branches) = allowed_branches {
+            statement = statement.bind(branches);
+        }
+        let row = statement.fetch_optional(&self.pool).await.map_err(db_error)?;
+        row.map(map_row).transpose()
+    }
+
+    pub async fn list_scoped(
+        &self,
+        limit: i64,
+        offset: i64,
+        allowed_branches: Option<&[Uuid]>,
+    ) -> Result<Vec<Asset>, RegisterAssetError> {
+        let query = match allowed_branches {
+            None => format!("SELECT {ASSET_COLUMNS} FROM assets ORDER BY asset_code, id LIMIT $1 OFFSET $2"),
+            Some(_) => format!("SELECT {ASSET_COLUMNS} FROM assets WHERE branch_id = ANY($3) ORDER BY asset_code, id LIMIT $1 OFFSET $2"),
+        };
+        let mut statement = sqlx::query(&query).bind(limit).bind(offset);
+        if let Some(branches) = allowed_branches {
+            statement = statement.bind(branches);
+        }
+        let rows = statement.fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.into_iter().map(map_row).collect()
+    }
 }
 
 fn status_to_db(status: AssetStatus) -> &'static str {
@@ -33,9 +69,7 @@ fn status_from_db(value: &str) -> Result<AssetStatus, RegisterAssetError> {
         "under_maintenance" => Ok(AssetStatus::UnderMaintenance),
         "disposed" => Ok(AssetStatus::Disposed),
         "written_off" => Ok(AssetStatus::WrittenOff),
-        other => Err(RegisterAssetError::Persistence(format!(
-            "unknown asset status: {other}"
-        ))),
+        other => Err(RegisterAssetError::Persistence(format!("unknown asset status: {other}"))),
     }
 }
 
@@ -53,8 +87,7 @@ fn map_row(row: sqlx::postgres::PgRow) -> Result<Asset, RegisterAssetError> {
         original_cost: row.try_get("original_cost").map_err(db_error)?,
         transaction_currency: row.try_get("transaction_currency").map_err(db_error)?,
         residual_value: row.try_get("residual_value").map_err(db_error)?,
-        useful_life_months: u32::try_from(useful_life)
-            .map_err(|e| RegisterAssetError::Persistence(e.to_string()))?,
+        useful_life_months: u32::try_from(useful_life).map_err(|e| RegisterAssetError::Persistence(e.to_string()))?,
         status: status_from_db(&status)?,
         version: row.try_get("version").map_err(db_error)?,
     })
@@ -104,25 +137,10 @@ impl AssetRepository for PgAssetRepository {
     }
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Asset>, RegisterAssetError> {
-        let query = format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1");
-        let row = sqlx::query(&query)
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
-        row.map(map_row).transpose()
+        self.find_by_id_scoped(id, None).await
     }
 
     async fn list(&self, limit: i64, offset: i64) -> Result<Vec<Asset>, RegisterAssetError> {
-        let query = format!(
-            "SELECT {ASSET_COLUMNS} FROM assets ORDER BY asset_code, id LIMIT $1 OFFSET $2"
-        );
-        let rows = sqlx::query(&query)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
-        rows.into_iter().map(map_row).collect()
+        self.list_scoped(limit, offset, None).await
     }
 }
