@@ -78,7 +78,11 @@ async fn allowed_branches(
         return Ok(None);
     }
     let user_id = Uuid::parse_str(&claims.sub).map_err(|_| {
-        error(\n            StatusCode::UNAUTHORIZED,\n            "invalid_identity",\n            "Invalid user identity",\n        )
+        error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_identity",
+            "Invalid user identity",
+        )
     })?;
     let rows = sqlx::query_scalar::<_, Uuid>(
         "SELECT branch_id FROM user_branch_access WHERE user_id = $1 ORDER BY branch_id",
@@ -88,7 +92,11 @@ async fn allowed_branches(
     .await
     .map_err(|details| {
         tracing::error!(%details, "branch grants lookup failed");
-        error(\n            StatusCode::INTERNAL_SERVER_ERROR,\n            "authorization_unavailable",\n            "Authorization is temporarily unavailable",\n        )
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "authorization_unavailable",
+            "Authorization is temporarily unavailable",
+        )
     })?;
     Ok(Some(rows))
 }
@@ -99,24 +107,48 @@ async fn register_asset(
     Json(input): Json<RegisterAssetRequest>,
 ) -> Result<(StatusCode, Json<Asset>), (StatusCode, Json<ApiError>)> {
     if !can_register_assets(&claims.role) {
-        return Err(error(\n            StatusCode::FORBIDDEN,\n            "insufficient_permissions",\n            "Your role is not allowed to register assets",\n        ));
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "insufficient_permissions",
+            "Your role is not allowed to register assets",
+        ));
     }
 
     if let Some(branches) = allowed_branches(&state, &claims).await? {
         if !branches.contains(&input.branch_id) {
-            return Err(error(\n                StatusCode::FORBIDDEN,\n                "branch_access_denied",\n                "You are not assigned to the requested branch",\n            ));
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "branch_access_denied",
+                "You are not assigned to the requested branch",
+            ));
         }
     }
 
     let use_case = RegisterAssetUseCase::new(state.assets.clone());
     match use_case.execute(input.into()).await {
         Ok(asset) => Ok((StatusCode::CREATED, Json(asset))),
-        Err(RegisterAssetError::Validation(_)) => Err(error(\n            StatusCode::BAD_REQUEST,\n            "validation_error",\n            "Asset data violates domain rules",\n        )),
-        Err(RegisterAssetError::DuplicateCode) => Err(error(\n            StatusCode::CONFLICT,\n            "duplicate_asset_code",\n            "An asset with this code already exists",\n        )),
-        Err(RegisterAssetError::NotFound) => Err(error(\n            StatusCode::NOT_FOUND,\n            "not_found",\n            "The requested resource was not found",\n        )),
+        Err(RegisterAssetError::Validation(_)) => Err(error(
+            StatusCode::BAD_REQUEST,
+            "validation_error",
+            "Asset data violates domain rules",
+        )),
+        Err(RegisterAssetError::DuplicateCode) => Err(error(
+            StatusCode::CONFLICT,
+            "duplicate_asset_code",
+            "An asset with this code already exists",
+        )),
+        Err(RegisterAssetError::NotFound) => Err(error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "The requested resource was not found",
+        )),
         Err(RegisterAssetError::Persistence(details)) => {
             tracing::error!(%details, "asset registration persistence failure");
-            Err(error(\n                StatusCode::INTERNAL_SERVER_ERROR,\n                "persistence_error",\n                "The asset could not be saved",\n            ))
+            Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "The asset could not be saved",
+            ))
         }
     }
 }
@@ -166,9 +198,17 @@ async fn list_assets(
     let items = state.assets.list_scoped(query.limit, query.offset, branches.as_deref())
         .await.map_err(|details| {
             tracing::error!(?details, "asset list query failed");
-            error(\n                StatusCode::INTERNAL_SERVER_ERROR,\n                "persistence_error",\n                "Assets could not be loaded",\n            )
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Assets could not be loaded",
+            )
         })?;
-    Ok(Json(AssetPage {\n        items,\n        limit: query.limit,\n        offset: query.offset,\n    }))
+    Ok(Json(AssetPage {
+        items,
+        limit: query.limit,
+        offset: query.offset,
+    }))
 }
 
 async fn get_asset(
@@ -177,12 +217,24 @@ async fn get_asset(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Asset>, (StatusCode, Json<ApiError>)> {
     let branches = allowed_branches(&state, &claims).await?;
-    match state\n        .assets\n        .find_by_id_scoped(id, branches.as_deref())\n        .await\n    {
+    match state
+        .assets
+        .find_by_id_scoped(id, branches.as_deref())
+        .await
+    {
         Ok(Some(asset)) => Ok(Json(asset)),
-        Ok(None) => Err(error(\n            StatusCode::NOT_FOUND,\n            "asset_not_found",\n            "The requested asset was not found",\n        )),
+        Ok(None) => Err(error(
+            StatusCode::NOT_FOUND,
+            "asset_not_found",
+            "The requested asset was not found",
+        )),
         Err(details) => {
             tracing::error!(?details, "asset lookup failed");
-            Err(error(\n                StatusCode::INTERNAL_SERVER_ERROR,\n                "persistence_error",\n                "Asset could not be loaded",\n            ))
+            Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Asset could not be loaded",
+            ))
         }
     }
 }
