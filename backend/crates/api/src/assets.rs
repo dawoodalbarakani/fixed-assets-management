@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{AppState, auth::Claims};
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -65,10 +65,23 @@ fn error(
     (status, Json(ApiError { code, message }))
 }
 
+fn can_register_assets(role: &str) -> bool {
+    matches!(role, "admin" | "asset_manager")
+}
+
 async fn register_asset(
     State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
     Json(input): Json<RegisterAssetRequest>,
 ) -> Result<(StatusCode, Json<Asset>), (StatusCode, Json<ApiError>)> {
+    if !can_register_assets(&claims.role) {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "insufficient_permissions",
+            "Your role is not allowed to register assets",
+        ));
+    }
+
     let use_case = RegisterAssetUseCase::new(state.assets.clone());
     match use_case.execute(input.into()).await {
         Ok(asset) => Ok((StatusCode::CREATED, Json(asset))),
@@ -176,5 +189,20 @@ async fn get_asset(
                 "Asset could not be loaded",
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_register_assets;
+
+    #[test]
+    fn only_admin_and_asset_manager_can_register_assets() {
+        assert!(can_register_assets("admin"));
+        assert!(can_register_assets("asset_manager"));
+        assert!(!can_register_assets("accountant"));
+        assert!(!can_register_assets("auditor"));
+        assert!(!can_register_assets("viewer"));
+        assert!(!can_register_assets("unknown"));
     }
 }
