@@ -1,7 +1,8 @@
 mod assets;
+mod auth;
 mod config;
 
-use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
+use axum::{extract::State, http::StatusCode, middleware, routing::get, Json, Router};
 use efam_infrastructure::{
     asset_repository::PgAssetRepository,
     database::{connect_postgres, DbPool},
@@ -15,6 +16,7 @@ use tracing_subscriber::EnvFilter;
 pub(crate) struct AppState {
     pub(crate) db: DbPool,
     pub(crate) assets: PgAssetRepository,
+    pub(crate) jwt_secret: String,
 }
 
 #[derive(Serialize)]
@@ -41,17 +43,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = config::AppConfig::from_env()?;
     let db = connect_postgres(&config.database_url, config.database_max_connections).await?;
     run_postgres_migrations(&db).await?;
-    tracing::info!("database migrations completed");
+    auth::bootstrap_admin(&db, &config.bootstrap_username, &config.bootstrap_password).await?;
+    tracing::info!("database migrations completed and bootstrap administrator checked");
 
     let state = AppState {
         assets: PgAssetRepository::new(db.clone()),
         db,
+        jwt_secret: config.jwt_secret,
     };
+    let protected_assets = assets::router()
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
     let app = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
         .route("/api/v1/health", get(live))
-        .merge(assets::router())
+        .merge(auth::router())
+        .merge(protected_assets)
         .with_state(state);
 
     let listener = TcpListener::bind(config.bind_addr).await?;
