@@ -66,6 +66,20 @@ impl PgAssetRepository {
         transfer: AssetTransferCommand,
     ) -> Result<Asset, RegisterAssetError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let latest_event_date = sqlx::query_scalar::<_, Option<NaiveDate>>(
+            "SELECT MAX(effective_date) FROM (
+                SELECT effective_date FROM asset_lifecycle_events WHERE asset_id = $1
+                UNION ALL
+                SELECT effective_date FROM asset_transfer_events WHERE asset_id = $1
+            ) AS asset_events",
+        )
+        .bind(transfer.asset_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        if latest_event_date.is_some_and(|last_date| transfer.effective_date < last_date) {
+            return Err(RegisterAssetError::InvalidEffectiveDate);
+        }
         let row = sqlx::query(
             r#"UPDATE assets
                SET branch_id = $3, version = version + 1, updated_at = NOW()
@@ -140,6 +154,16 @@ impl PgAssetRepository {
             }
         };
         let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let latest_event_date = sqlx::query_scalar::<_, Option<NaiveDate>>(
+            "SELECT MAX(effective_date) FROM asset_lifecycle_events WHERE asset_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        if latest_event_date.is_some_and(|last_date| effective_date < last_date) {
+            return Err(RegisterAssetError::InvalidEffectiveDate);
+        }
         let row = sqlx::query(
             r#"UPDATE assets
                SET status = $3, version = version + 1, updated_at = NOW()
