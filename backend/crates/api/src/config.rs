@@ -30,7 +30,7 @@ impl AppConfig {
 
         let jwt_secret = env::var("EFAM_JWT_SECRET")
             .map_err(|_| "EFAM_JWT_SECRET must be set to a random secret of at least 32 bytes")?;
-        if jwt_secret.as_bytes().len() < 32 {
+        if jwt_secret.len() < 32 {
             return Err("EFAM_JWT_SECRET must contain at least 32 bytes".into());
         }
 
