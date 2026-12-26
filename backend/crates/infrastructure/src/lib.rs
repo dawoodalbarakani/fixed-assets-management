@@ -1,0 +1,4 @@
+//! Persistence and external adapters for EFAM.
+//!
+//! Keep SQL dialect-specific behavior here. PostgreSQL is the reference
+//! production dialect; SQLite and MySQL require independent integration tests.
