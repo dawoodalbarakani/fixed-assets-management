@@ -2,7 +2,7 @@ use axum::{
     Extension, Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{get, put},
+    routing::get,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
