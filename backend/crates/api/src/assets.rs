@@ -7,6 +7,7 @@ use axum::{
 use chrono::NaiveDate;
 use efam_application::asset_registry::{AssetRepository, RegisterAssetError, RegisterAssetUseCase};
 use efam_domain::{Asset, RegisterAsset};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
