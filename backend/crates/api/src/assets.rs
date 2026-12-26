@@ -6,7 +6,7 @@ use axum::{
 };
 use chrono::NaiveDate;
 use efam_application::asset_registry::{RegisterAssetError, RegisterAssetUseCase};
-use efam_domain::{Asset, RegisterAsset};
+use efam_domain::{Asset, AssetLifecycleAction, AssetTransitionError, RegisterAsset};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -17,6 +17,7 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/assets", post(register_asset).get(list_assets))
         .route("/api/v1/assets/{id}", get(get_asset))
+        .route("/api/v1/assets/{id}/lifecycle", post(transition_asset))
 }
 
 #[derive(Debug, Deserialize)]
@@ -137,6 +138,11 @@ async fn register_asset(
             "duplicate_asset_code",
             "An asset with this code already exists",
         )),
+        Err(RegisterAssetError::Conflict) => Err(error(
+            StatusCode::CONFLICT,
+            "concurrency_conflict",
+            "The asset changed; reload it and retry",
+        )),
         Err(RegisterAssetError::NotFound) => Err(error(
             StatusCode::NOT_FOUND,
             "not_found",
@@ -151,6 +157,118 @@ async fn register_asset(
             ))
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssetLifecycleRequest {
+    action: AssetLifecycleAction,
+    expected_version: i64,
+    effective_date: NaiveDate,
+    reason: String,
+}
+
+async fn transition_asset(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<AssetLifecycleRequest>,
+) -> Result<Json<Asset>, (StatusCode, Json<ApiError>)> {
+    let branches = allowed_branches(&state, &claims).await?;
+    let asset = state
+        .assets
+        .find_by_id_scoped(id, branches.as_deref())
+        .await
+        .map_err(|details| {
+            tracing::error!(?details, "asset lifecycle lookup failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Asset could not be loaded",
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "asset_not_found",
+                "The requested asset was not found",
+            )
+        })?;
+
+    if asset.version != input.expected_version {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "concurrency_conflict",
+            "The asset changed; reload it and retry",
+        ));
+    }
+
+    let next_status = asset
+        .transition(input.action, input.effective_date, &input.reason)
+        .map_err(|transition_error| match transition_error {
+            AssetTransitionError::InvalidTransition => error(
+                StatusCode::CONFLICT,
+                "invalid_lifecycle_transition",
+                "The requested transition is not allowed from the current asset status",
+            ),
+            AssetTransitionError::EffectiveDateBeforeAvailable => error(
+                StatusCode::BAD_REQUEST,
+                "invalid_effective_date",
+                "Activation cannot precede the available-for-use date",
+            ),
+            AssetTransitionError::ReasonRequired => error(
+                StatusCode::BAD_REQUEST,
+                "reason_required",
+                "A reason is required for every lifecycle transition",
+            ),
+            AssetTransitionError::ReasonTooLong => error(
+                StatusCode::BAD_REQUEST,
+                "reason_too_long",
+                "Reason must not exceed 500 characters",
+            ),
+        })?;
+
+    let actor_user_id = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_identity",
+            "Invalid user identity",
+        )
+    })?;
+    let updated = state
+        .assets
+        .transition_status_scoped(
+            id,
+            input.expected_version,
+            asset.status,
+            next_status,
+            input.effective_date,
+            &input.reason,
+            actor_user_id,
+            branches,
+        )
+        .await
+        .map_err(|transition_error| match transition_error {
+            RegisterAssetError::Conflict => error(
+                StatusCode::CONFLICT,
+                "concurrency_conflict",
+                "The asset changed; reload it and retry",
+            ),
+            RegisterAssetError::NotFound => error(
+                StatusCode::NOT_FOUND,
+                "asset_not_found",
+                "The requested asset was not found",
+            ),
+            _ => {
+                tracing::error!(?transition_error, "asset lifecycle persistence failed");
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "persistence_error",
+                    "Asset lifecycle could not be updated",
+                )
+            }
+        })?;
+    Ok(Json(updated))
 }
 
 #[derive(Debug, Deserialize)]
