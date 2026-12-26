@@ -7,7 +7,8 @@ use axum::{
 use chrono::NaiveDate;
 use efam_application::asset_registry::{RegisterAssetError, RegisterAssetUseCase};
 use efam_domain::{
-    Asset, AssetLifecycleAction, AssetTransferError, AssetTransitionError, RegisterAsset,
+    Asset, AssetLifecycleAction, AssetTransferError, AssetTransitionError, DepreciationError,
+    DepreciationPeriod, RegisterAsset,
 };
 use efam_infrastructure::asset_repository::{AssetLifecycleTransition, AssetTransferCommand};
 use rust_decimal::Decimal;
@@ -30,6 +31,10 @@ pub(crate) fn router() -> Router<AppState> {
             get(get_asset_transfer_history),
         )
         .route("/api/v1/assets/{id}/transfer", post(transfer_asset))
+        .route(
+            "/api/v1/assets/{id}/depreciation-schedule",
+            get(get_depreciation_schedule),
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,6 +174,65 @@ async fn register_asset(
             ))
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct DepreciationScheduleQuery {
+    start_date: NaiveDate,
+    rounding_scale: Option<u32>,
+}
+
+async fn get_depreciation_schedule(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<DepreciationScheduleQuery>,
+) -> Result<Json<Vec<DepreciationPeriod>>, (StatusCode, Json<ApiError>)> {
+    let branches = allowed_branches(&state, &claims).await?;
+    let asset = state
+        .assets
+        .find_by_id_scoped(id, branches.as_deref())
+        .await
+        .map_err(|details| {
+            tracing::error!(?details, "depreciation schedule asset lookup failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Depreciation schedule could not be calculated",
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "asset_not_found",
+                "The requested asset was not found",
+            )
+        })?;
+    let schedule = asset
+        .straight_line_schedule(query.start_date, query.rounding_scale.unwrap_or(2))
+        .map_err(|depreciation_error| match depreciation_error {
+            DepreciationError::InvalidStartDate => error(
+                StatusCode::BAD_REQUEST,
+                "invalid_start_date",
+                "Depreciation cannot start before the available-for-use date",
+            ),
+            DepreciationError::InvalidRoundingScale => error(
+                StatusCode::BAD_REQUEST,
+                "invalid_rounding_scale",
+                "Rounding scale must be between 0 and 4",
+            ),
+            DepreciationError::InvalidAssetStatus => error(
+                StatusCode::CONFLICT,
+                "asset_not_depreciable",
+                "Only active or under-maintenance assets can be depreciated",
+            ),
+            DepreciationError::DateOverflow => error(
+                StatusCode::BAD_REQUEST,
+                "schedule_date_overflow",
+                "The requested schedule exceeds supported calendar dates",
+            ),
+        })?;
+    Ok(Json(schedule))
 }
 
 #[derive(Debug, Deserialize)]
