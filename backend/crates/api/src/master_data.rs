@@ -165,3 +165,30 @@ async fn list_categories(
     }).collect();
     Ok(Json(categories))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MasterDataRequest, validate_master_data};
+
+    #[test]
+    fn master_data_codes_are_normalized_and_validated() {
+        let (code, name) = validate_master_data(MasterDataRequest {
+            code: "  branch-01 ".to_owned(),
+            name: "  Sana'a Main ".to_owned(),
+        }).unwrap();
+        assert_eq!(code, "BRANCH-01");
+        assert_eq!(name, "Sana'a Main");
+    }
+
+    #[test]
+    fn master_data_rejects_invalid_codes_and_empty_names() {
+        assert!(validate_master_data(MasterDataRequest {
+            code: "branch code".to_owned(),
+            name: "Valid".to_owned(),
+        }).is_err());
+        assert!(validate_master_data(MasterDataRequest {
+            code: "VALID".to_owned(),
+            name: "  ".to_owned(),
+        }).is_err());
+    }
+}
