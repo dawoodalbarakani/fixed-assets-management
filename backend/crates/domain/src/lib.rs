@@ -14,6 +14,22 @@ pub enum AssetStatus {
     WrittenOff,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetLifecycleAction {
+    Activate,
+    StartMaintenance,
+    CompleteMaintenance,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssetTransitionError {
+    InvalidTransition,
+    EffectiveDateBeforeAvailable,
+    ReasonRequired,
+    ReasonTooLong,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssetValidationError {
     EmptyCode,
@@ -57,6 +73,36 @@ pub struct RegisterAsset {
 }
 
 impl Asset {
+    pub fn transition(
+        &self,
+        action: AssetLifecycleAction,
+        effective_date: NaiveDate,
+        reason: &str,
+    ) -> Result<AssetStatus, AssetTransitionError> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(AssetTransitionError::ReasonRequired);
+        }
+        if reason.len() > 500 {
+            return Err(AssetTransitionError::ReasonTooLong);
+        }
+        match (self.status, action) {
+            (AssetStatus::Draft, AssetLifecycleAction::Activate) => {
+                if effective_date < self.available_for_use_date {
+                    return Err(AssetTransitionError::EffectiveDateBeforeAvailable);
+                }
+                Ok(AssetStatus::Active)
+            }
+            (AssetStatus::Active, AssetLifecycleAction::StartMaintenance) => {
+                Ok(AssetStatus::UnderMaintenance)
+            }
+            (AssetStatus::UnderMaintenance, AssetLifecycleAction::CompleteMaintenance) => {
+                Ok(AssetStatus::Active)
+            }
+            _ => Err(AssetTransitionError::InvalidTransition),
+        }
+    }
+
     pub fn register(input: RegisterAsset) -> Result<Self, AssetValidationError> {
         let asset_code = input.asset_code.trim().to_owned();
         let name = input.name.trim().to_owned();
@@ -132,6 +178,68 @@ mod tests {
         assert_eq!(asset.transaction_currency, "YER");
         assert_eq!(asset.status, AssetStatus::Draft);
         assert_eq!(asset.version, 1);
+    }
+
+    #[test]
+    fn allows_draft_asset_activation_after_available_for_use_date() {
+        let asset = Asset::register(valid_input()).unwrap();
+        assert_eq!(
+            asset.transition(
+                AssetLifecycleAction::Activate,
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                "Initial commissioning",
+            ),
+            Ok(AssetStatus::Active)
+        );
+    }
+
+    #[test]
+    fn rejects_activation_before_available_for_use_date() {
+        let asset = Asset::register(valid_input()).unwrap();
+        assert_eq!(
+            asset.transition(
+                AssetLifecycleAction::Activate,
+                NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+                "Initial commissioning",
+            ),
+            Err(AssetTransitionError::EffectiveDateBeforeAvailable)
+        );
+    }
+
+    #[test]
+    fn allows_maintenance_start_and_completion_only_in_valid_states() {
+        let mut asset = Asset::register(valid_input()).unwrap();
+        asset.status = AssetStatus::Active;
+        assert_eq!(
+            asset.transition(
+                AssetLifecycleAction::StartMaintenance,
+                NaiveDate::from_ymd_opt(2026, 2, 1).unwrap(),
+                "Scheduled service",
+            ),
+            Ok(AssetStatus::UnderMaintenance)
+        );
+        asset.status = AssetStatus::UnderMaintenance;
+        assert_eq!(
+            asset.transition(
+                AssetLifecycleAction::CompleteMaintenance,
+                NaiveDate::from_ymd_opt(2026, 2, 2).unwrap(),
+                "Service completed",
+            ),
+            Ok(AssetStatus::Active)
+        );
+    }
+
+    #[test]
+    fn requires_a_reason_for_lifecycle_changes() {
+        let asset = Asset::register(valid_input()).unwrap();
+        assert_eq!(
+            asset.transition(
+                AssetLifecycleAction::Activate,
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                "  ",
+            ),
+            Err(AssetTransitionError::ReasonRequired)
+        );
     }
 
     #[test]
