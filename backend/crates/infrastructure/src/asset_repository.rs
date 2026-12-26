@@ -50,6 +50,16 @@ impl PgAssetRepository {
         actor_user_id: Uuid,
         allowed_branches: Option<Vec<Uuid>>,
     ) -> Result<Asset, RegisterAssetError> {
+        let action = match (expected_status, next_status) {
+            (AssetStatus::Draft, AssetStatus::Active) => "activate",
+            (AssetStatus::Active, AssetStatus::UnderMaintenance) => "start_maintenance",
+            (AssetStatus::UnderMaintenance, AssetStatus::Active) => "complete_maintenance",
+            _ => {
+                return Err(RegisterAssetError::Persistence(
+                    "unsupported lifecycle transition".to_owned(),
+                ));
+            }
+        };
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let row = sqlx::query(
             r#"UPDATE assets
@@ -82,14 +92,7 @@ impl PgAssetRepository {
         .bind(Uuid::new_v4())
         .bind(id)
         .bind(actor_user_id)
-        .bind(match next_status {
-            AssetStatus::Active if expected_status == AssetStatus::Draft => "activate",
-            AssetStatus::UnderMaintenance => "start_maintenance",
-            AssetStatus::Active => "complete_maintenance",
-            _ => return Err(RegisterAssetError::Persistence(
-                "unsupported lifecycle transition".to_owned(),
-            )),
-        })
+        .bind(action)
         .bind(status_to_db(expected_status))
         .bind(status_to_db(next_status))
         .bind(effective_date)
