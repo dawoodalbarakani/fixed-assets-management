@@ -23,13 +23,18 @@ impl PgAssetRepository {
     ) -> Result<Option<Asset>, RegisterAssetError> {
         let query = match allowed_branches {
             None => format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1"),
-            Some(_) => {\n                format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1 AND branch_id = ANY($2)")\n            },
+            Some(_) => {
+                format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1 AND branch_id = ANY($2)")
+            },
         };
         let mut statement = sqlx::query(&query).bind(id);
         if let Some(branches) = allowed_branches {
             statement = statement.bind(branches);
         }
-        let row = statement\n            .fetch_optional(&self.pool)\n            .await\n            .map_err(db_error)?;
+        let row = statement
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_error)?;
         row.map(map_row).transpose()
     }
 
@@ -40,8 +45,12 @@ impl PgAssetRepository {
         allowed_branches: Option<&[Uuid]>,
     ) -> Result<Vec<Asset>, RegisterAssetError> {
         let query = match allowed_branches {
-            None => format!(\n                "SELECT {ASSET_COLUMNS} FROM assets ORDER BY asset_code, id LIMIT $1 OFFSET $2"\n            ),
-            Some(_) => format!(\n                "SELECT {ASSET_COLUMNS} FROM assets WHERE branch_id = ANY($3) ORDER BY asset_code, id LIMIT $1 OFFSET $2"\n            ),
+            None => format!(
+                "SELECT {ASSET_COLUMNS} FROM assets ORDER BY asset_code, id LIMIT $1 OFFSET $2"
+            ),
+            Some(_) => format!(
+                "SELECT {ASSET_COLUMNS} FROM assets WHERE branch_id = ANY($3) ORDER BY asset_code, id LIMIT $1 OFFSET $2"
+            ),
         };
         let mut statement = sqlx::query(&query).bind(limit).bind(offset);
         if let Some(branches) = allowed_branches {
@@ -69,7 +78,9 @@ fn status_from_db(value: &str) -> Result<AssetStatus, RegisterAssetError> {
         "under_maintenance" => Ok(AssetStatus::UnderMaintenance),
         "disposed" => Ok(AssetStatus::Disposed),
         "written_off" => Ok(AssetStatus::WrittenOff),
-        other => Err(RegisterAssetError::Persistence(format!(\n            "unknown asset status: {other}"\n        ))),
+        other => Err(RegisterAssetError::Persistence(format!(
+            "unknown asset status: {other}"
+        ))),
     }
 }
 
@@ -87,7 +98,8 @@ fn map_row(row: sqlx::postgres::PgRow) -> Result<Asset, RegisterAssetError> {
         original_cost: row.try_get("original_cost").map_err(db_error)?,
         transaction_currency: row.try_get("transaction_currency").map_err(db_error)?,
         residual_value: row.try_get("residual_value").map_err(db_error)?,
-        useful_life_months: u32::try_from(useful_life)\n            .map_err(|e| RegisterAssetError::Persistence(e.to_string()))?,
+        useful_life_months: u32::try_from(useful_life)
+            .map_err(|e| RegisterAssetError::Persistence(e.to_string()))?,
         status: status_from_db(&status)?,
         version: row.try_get("version").map_err(db_error)?,
     })
