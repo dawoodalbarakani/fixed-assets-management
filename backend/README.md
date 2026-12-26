@@ -120,3 +120,6 @@ Authenticated reference-data routes:
 User creation, role/status changes, and branch-grant replacements write an audit event in the same database transaction. Passwords are stored as Argon2 hashes. Administrators have global branch visibility; all other roles require explicit branch grants. The current-role check runs against PostgreSQL on each authenticated request.
 
 These endpoints are an initial administration foundation. Password reset/change, login throttling, comprehensive integration tests, and a fully green backend CI run remain outstanding.
+
+
+The backend CI job provisions PostgreSQL 16 and runs an integration test that applies all versioned migrations, inserts representative user/branch/category/asset records, and verifies audit and lifecycle event immutability triggers.
