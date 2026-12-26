@@ -1,6 +1,7 @@
 name: Rust backend
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - "backend/**"
