@@ -9,6 +9,7 @@ pub enum RegisterAssetError {
     DuplicateCode,
     NotFound,
     Conflict,
+    InvalidEffectiveDate,
     Persistence(String),
 }
 
