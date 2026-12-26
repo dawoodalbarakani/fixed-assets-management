@@ -1,7 +1,10 @@
 mod config;
 
 use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
-use efam_infrastructure::database::{connect_postgres, DbPool};
+use efam_infrastructure::{
+    database::{connect_postgres, DbPool},
+    migrations::run_postgres_migrations,
+};
 use serde::Serialize;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -44,8 +47,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = config::AppConfig::from_env()?;
     let db = connect_postgres(&config.database_url, config.database_max_connections).await?;
-    let state = AppState { db };
 
+    run_postgres_migrations(&db).await?;
+    tracing::info!("database migrations completed");
+
+    let state = AppState { db };
     let app = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
