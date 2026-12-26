@@ -7,9 +7,7 @@ use axum::{
 use chrono::NaiveDate;
 use efam_application::asset_registry::{AssetRepository, RegisterAssetError, RegisterAssetUseCase};
 use efam_domain::{Asset, RegisterAsset};
-use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -66,7 +64,7 @@ async fn register_asset(
     State(state): State<AppState>,
     Json(input): Json<RegisterAssetRequest>,
 ) -> Result<(StatusCode, Json<Asset>), (StatusCode, Json<ApiError>)> {
-    let use_case = RegisterAssetUseCase::new(state.assets.as_ref());
+    let use_case = RegisterAssetUseCase::new(state.assets.clone());
     match use_case.execute(input.into()).await {
         Ok(asset) => Ok((StatusCode::CREATED, Json(asset))),
         Err(RegisterAssetError::Validation(_)) =>
