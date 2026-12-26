@@ -35,6 +35,10 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v1/assets/{id}/depreciation-schedule",
             get(get_depreciation_schedule),
         )
+        .route(
+            "/api/v1/assets/{id}/depreciation/{period_end}/draft",
+            post(create_depreciation_draft),
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -733,4 +737,171 @@ mod tests {
         assert!(!can_register_assets("viewer"));
         assert!(!can_register_assets("unknown"));
     }
+}
+
+
+#[derive(Debug, Serialize)]
+struct DepreciationDraftResponse {
+    run_id: Uuid,
+    journal_entry_id: Uuid,
+    asset_id: Uuid,
+    depreciation_period_end: NaiveDate,
+    amount_yer: Decimal,
+    journal_status: &'static str,
+}
+
+/// Creates a single-period, reviewable draft journal. Posting remains a separate GL action.
+async fn create_depreciation_draft(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path((id, period_end)): Path<(Uuid, NaiveDate)>,
+) -> Result<(StatusCode, Json<DepreciationDraftResponse>), (StatusCode, Json<ApiError>)> {
+    if !matches!(claims.role.as_str(), "admin" | "accountant") {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "insufficient_permissions",
+            "Administrator or accountant role is required",
+        ));
+    }
+    let actor = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(StatusCode::UNAUTHORIZED, "invalid_identity", "Invalid user identity")
+    })?;
+    let branches = allowed_branches(&state, &claims).await?;
+    let asset = state.assets.find_by_id_scoped(id, branches.as_deref()).await
+        .map_err(|details| {
+            tracing::error!(?details, "depreciation asset lookup failed");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "Asset could not be loaded")
+        })?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "asset_not_found", "Asset was not found"))?;
+
+    if asset.transaction_currency != "YER" {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "functional_currency_conversion_required",
+            "Automated depreciation drafts currently require YER-denominated asset cost; foreign-currency assets need an approved period exchange-rate workflow",
+        ));
+    }
+
+    let schedule = asset.straight_line_schedule(asset.available_for_use_date, 4).map_err(|_| {
+        error(StatusCode::CONFLICT, "asset_not_depreciable", "Only active or under-maintenance assets can be depreciated")
+    })?;
+    let period = schedule.iter().find(|p| p.period_end == period_end).ok_or_else(|| {
+        error(StatusCode::BAD_REQUEST, "invalid_depreciation_period", "Period end must match a scheduled straight-line depreciation period")
+    })?;
+    if period.depreciation_amount <= Decimal::ZERO {
+        return Err(error(StatusCode::CONFLICT, "no_depreciation_due", "No depreciation is due for this period"));
+    }
+
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(%e, "depreciation transaction start failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Depreciation draft could not be created")
+    })?;
+    let mapping = sqlx::query(
+        "SELECT asset_account_id, accumulated_depreciation_account_id,
+                depreciation_expense_account_id
+         FROM asset_categories WHERE id = $1",
+    )
+    .bind(asset.category_id)
+    .fetch_optional(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation account mapping lookup failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Account mapping could not be loaded")
+    })?.ok_or_else(|| error(StatusCode::CONFLICT, "account_mapping_missing", "Asset category has no GL account mapping"))?;
+
+    let expense_account: Uuid = mapping.get("depreciation_expense_account_id");
+    let accumulated_account: Uuid = mapping.get("accumulated_depreciation_account_id");
+    let valid_accounts: bool = sqlx::query_scalar(
+        "SELECT COUNT(*) = 2 FROM gl_accounts
+         WHERE id = ANY($1) AND is_active = TRUE",
+    )
+    .bind(vec![expense_account, accumulated_account])
+    .fetch_one(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation account validation failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Accounts could not be validated")
+    })?;
+    if !valid_accounts {
+        return Err(error(StatusCode::CONFLICT, "inactive_depreciation_accounts", "Mapped depreciation accounts must both be active"));
+    }
+
+    let fiscal_period = sqlx::query(
+        "SELECT id FROM gl_fiscal_periods
+         WHERE status = 'open' AND $1 BETWEEN start_date AND end_date",
+    )
+    .bind(period_end)
+    .fetch_optional(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation fiscal period lookup failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Fiscal period could not be checked")
+    })?.ok_or_else(|| error(StatusCode::CONFLICT, "fiscal_period_unavailable", "No open fiscal period contains this depreciation date"))?;
+    let fiscal_period_id: Uuid = fiscal_period.get("id");
+
+    let run_id = Uuid::new_v4();
+    let journal_id = Uuid::new_v4();
+    let reference = format!("DEP-{}-{}", asset.asset_code, period_end.format("%Y%m%d"));
+    let description = format!("Straight-line depreciation: {} ({})", asset.name, asset.asset_code);
+
+    sqlx::query(
+        "INSERT INTO gl_journal_entries
+         (id, reference, description, journal_date, fiscal_period_id, currency, source_type, source_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,'YER','asset_depreciation',$6,$7)",
+    )
+    .bind(journal_id).bind(&reference).bind(&description).bind(period_end)
+    .bind(fiscal_period_id).bind(run_id).bind(actor)
+    .execute(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation journal header insert failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "journal_creation_failed", "Depreciation journal could not be created")
+    })?;
+
+    for (line_no, account_id, debit, credit, line_description) in [
+        (1_i32, expense_account, period.depreciation_amount, Decimal::ZERO, "Depreciation expense"),
+        (2_i32, accumulated_account, Decimal::ZERO, period.depreciation_amount, "Accumulated depreciation"),
+    ] {
+        sqlx::query(
+            "INSERT INTO gl_journal_lines
+             (id, journal_entry_id, line_number, account_id, description, debit, credit,
+              currency, transaction_debit, transaction_credit, exchange_rate)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'YER',$6,$7,1)",
+        )
+        .bind(Uuid::new_v4()).bind(journal_id).bind(line_no).bind(account_id)
+        .bind(line_description).bind(debit).bind(credit)
+        .execute(&mut *tx).await.map_err(|e| {
+            tracing::error!(%e, "depreciation journal line insert failed");
+            error(StatusCode::SERVICE_UNAVAILABLE, "journal_creation_failed", "Depreciation journal lines could not be created")
+        })?;
+    }
+
+    sqlx::query(
+        "INSERT INTO asset_depreciation_runs
+         (id, asset_id, depreciation_period_end, depreciation_amount, journal_entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(run_id).bind(id).bind(period_end).bind(period.depreciation_amount).bind(journal_id).bind(actor)
+    .execute(&mut *tx).await.map_err(|e| {
+        if e.as_database_error().and_then(|db| db.code()).as_deref() == Some("23505") {
+            error(StatusCode::CONFLICT, "depreciation_already_generated", "A depreciation draft already exists for this asset and period")
+        } else {
+            tracing::error!(%e, "depreciation run insert failed");
+            error(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Depreciation run could not be recorded")
+        }
+    })?;
+
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_user_id, action, target_type, target_id, details)
+         VALUES ($1,$2,'asset.depreciation.draft_created','asset_depreciation_run',$3,$4)",
+    )
+    .bind(Uuid::new_v4()).bind(actor).bind(run_id)
+    .bind(serde_json::json!({"asset_id": id, "journal_entry_id": journal_id, "period_end": period_end, "amount_yer": period.depreciation_amount}))
+    .execute(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation audit insert failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "audit_failed", "Depreciation audit could not be recorded")
+    })?;
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(%e, "depreciation transaction commit failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Depreciation draft could not be committed")
+    })?;
+    Ok((StatusCode::CREATED, Json(DepreciationDraftResponse {
+        run_id, journal_entry_id: journal_id, asset_id: id,
+        depreciation_period_end: period_end,
+        amount_yer: period.depreciation_amount,
+        journal_status: "draft",
+    })))
 }
