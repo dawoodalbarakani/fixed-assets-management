@@ -286,8 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn passwords_require_twelve_characters() {
+    fn passwords_require_twelve_characters_and_have_a_size_limit() {
         assert!(validate_password("short-pass").is_err());
         assert!(validate_password("a-strong-password").is_ok());
+        assert!(validate_password(&"x".repeat(1024)).is_ok());
+        assert!(validate_password(&"x".repeat(1025)).is_err());
     }
 }
