@@ -34,6 +34,7 @@ fn error(
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/admin/users", get(list_users).post(create_user))
+        .route("/api/v1/admin/audit-events", get(list_audit_events))
         .route(
             "/api/v1/admin/users/{id}",
             axum::routing::patch(update_user),
@@ -122,6 +123,82 @@ async fn audit(
         .bind(Uuid::new_v4()).bind(actor).bind(action).bind(target_type).bind(target_id).bind(details)
         .execute(&mut **tx).await?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct AuditListQuery {
+    target_type: Option<String>,
+    target_id: Option<Uuid>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct AuditEventItem {
+    id: Uuid,
+    actor_user_id: Uuid,
+    action: String,
+    target_type: String,
+    target_id: Uuid,
+    details: serde_json::Value,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn list_audit_events(
+    State(state): State<AppState>,
+    Query(query): Query<AuditListQuery>,
+) -> Result<Json<Vec<AuditEventItem>>, (StatusCode, Json<ApiError>)> {
+    let limit = query.limit.unwrap_or(50);
+    let offset = query.offset.unwrap_or(0);
+    if !(1..=100).contains(&limit) || offset < 0 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_pagination",
+            "Limit must be 1-100 and offset must be non-negative",
+        ));
+    }
+    if query.target_type.as_ref().is_some_and(|value| value.len() > 40) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_target_type",
+            "Target type must not exceed 40 characters",
+        ));
+    }
+    let rows = sqlx::query(
+        "SELECT id, actor_user_id, action, target_type, target_id, details, created_at
+         FROM audit_events
+         WHERE ($1::varchar IS NULL OR target_type = $1)
+           AND ($2::uuid IS NULL OR target_id = $2)
+         ORDER BY created_at DESC, id DESC
+         LIMIT $3 OFFSET $4",
+    )
+    .bind(query.target_type)
+    .bind(query.target_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "audit event listing failed");
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "database_error",
+            "Audit events could not be loaded",
+        )
+    })?;
+    let events = rows
+        .into_iter()
+        .map(|row| AuditEventItem {
+            id: row.get("id"),
+            actor_user_id: row.get("actor_user_id"),
+            action: row.get("action"),
+            target_type: row.get("target_type"),
+            target_id: row.get("target_id"),
+            details: row.get("details"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+    Ok(Json(events))
 }
 
 #[derive(Deserialize)]
