@@ -425,7 +425,7 @@ async fn reset_user_password(
             "User was not found",
         ));
     }
-    sqlx::query("UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1")
+    sqlx::query("UPDATE users SET password_hash = $2, auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1")
         .bind(user_id)
         .bind(password_hash)
         .execute(&mut *tx)
