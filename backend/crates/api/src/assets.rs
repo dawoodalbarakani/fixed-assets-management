@@ -5,7 +5,7 @@ use axum::{
     routing::{get, post},
 };
 use chrono::NaiveDate;
-use efam_application::asset_registry::{AssetRepository, RegisterAssetError, RegisterAssetUseCase};
+use efam_application::asset_registry::{RegisterAssetError, RegisterAssetUseCase};
 use efam_domain::{Asset, RegisterAsset};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -69,44 +69,54 @@ fn can_register_assets(role: &str) -> bool {
     matches!(role, "admin" | "asset_manager")
 }
 
+/// None means global administrator access; Some(empty) means no branch access.
+async fn allowed_branches(
+    state: &AppState,
+    claims: &Claims,
+) -> Result<Option<Vec<Uuid>>, (StatusCode, Json<ApiError>)> {
+    if claims.role == "admin" {
+        return Ok(None);
+    }
+    let user_id = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(StatusCode::UNAUTHORIZED, "invalid_identity", "Invalid user identity")
+    })?;
+    let rows = sqlx::query_scalar::<_, Uuid>(
+        "SELECT branch_id FROM user_branch_access WHERE user_id = $1 ORDER BY branch_id",
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|details| {
+        tracing::error!(%details, "branch grants lookup failed");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "authorization_unavailable", "Authorization is temporarily unavailable")
+    })?;
+    Ok(Some(rows))
+}
+
 async fn register_asset(
     State(state): State<AppState>,
     Extension(claims): Extension<Claims>,
     Json(input): Json<RegisterAssetRequest>,
 ) -> Result<(StatusCode, Json<Asset>), (StatusCode, Json<ApiError>)> {
     if !can_register_assets(&claims.role) {
-        return Err(error(
-            StatusCode::FORBIDDEN,
-            "insufficient_permissions",
-            "Your role is not allowed to register assets",
-        ));
+        return Err(error(StatusCode::FORBIDDEN, "insufficient_permissions", "Your role is not allowed to register assets"));
+    }
+
+    if let Some(branches) = allowed_branches(&state, &claims).await? {
+        if !branches.contains(&input.branch_id) {
+            return Err(error(StatusCode::FORBIDDEN, "branch_access_denied", "You are not assigned to the requested branch"));
+        }
     }
 
     let use_case = RegisterAssetUseCase::new(state.assets.clone());
     match use_case.execute(input.into()).await {
         Ok(asset) => Ok((StatusCode::CREATED, Json(asset))),
-        Err(RegisterAssetError::Validation(_)) => Err(error(
-            StatusCode::BAD_REQUEST,
-            "validation_error",
-            "Asset data violates domain rules",
-        )),
-        Err(RegisterAssetError::DuplicateCode) => Err(error(
-            StatusCode::CONFLICT,
-            "duplicate_asset_code",
-            "An asset with this code already exists",
-        )),
-        Err(RegisterAssetError::NotFound) => Err(error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "The requested resource was not found",
-        )),
+        Err(RegisterAssetError::Validation(_)) => Err(error(StatusCode::BAD_REQUEST, "validation_error", "Asset data violates domain rules")),
+        Err(RegisterAssetError::DuplicateCode) => Err(error(StatusCode::CONFLICT, "duplicate_asset_code", "An asset with this code already exists")),
+        Err(RegisterAssetError::NotFound) => Err(error(StatusCode::NOT_FOUND, "not_found", "The requested resource was not found")),
         Err(RegisterAssetError::Persistence(details)) => {
             tracing::error!(%details, "asset registration persistence failure");
-            Err(error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "persistence_error",
-                "The asset could not be saved",
-            ))
+            Err(error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "The asset could not be saved"))
         }
     }
 }
@@ -149,45 +159,30 @@ struct AssetPage {
 
 async fn list_assets(
     State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
     Query(query): Query<AssetListQuery>,
 ) -> Result<Json<AssetPage>, (StatusCode, Json<ApiError>)> {
-    let items = state
-        .assets
-        .list(query.limit, query.offset)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = ?e, "asset list query failed");
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "persistence_error",
-                "Assets could not be loaded",
-            )
+    let branches = allowed_branches(&state, &claims).await?;
+    let items = state.assets.list_scoped(query.limit, query.offset, branches.as_deref())
+        .await.map_err(|details| {
+            tracing::error!(?details, "asset list query failed");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "Assets could not be loaded")
         })?;
-    Ok(Json(AssetPage {
-        items,
-        limit: query.limit,
-        offset: query.offset,
-    }))
+    Ok(Json(AssetPage { items, limit: query.limit, offset: query.offset }))
 }
 
 async fn get_asset(
     State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Asset>, (StatusCode, Json<ApiError>)> {
-    match state.assets.find_by_id(id).await {
+    let branches = allowed_branches(&state, &claims).await?;
+    match state.assets.find_by_id_scoped(id, branches.as_deref()).await {
         Ok(Some(asset)) => Ok(Json(asset)),
-        Ok(None) => Err(error(
-            StatusCode::NOT_FOUND,
-            "asset_not_found",
-            "The requested asset was not found",
-        )),
-        Err(e) => {
-            tracing::error!(error = ?e, "asset lookup failed");
-            Err(error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "persistence_error",
-                "Asset could not be loaded",
-            ))
+        Ok(None) => Err(error(StatusCode::NOT_FOUND, "asset_not_found", "The requested asset was not found")),
+        Err(details) => {
+            tracing::error!(?details, "asset lookup failed");
+            Err(error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "Asset could not be loaded"))
         }
     }
 }
