@@ -17,6 +17,68 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+  /assets:
+    post:
+      operationId: registerAsset
+      summary: Register a fixed asset as a draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterAssetRequest"
+      responses:
+        "201":
+          description: Asset registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Asset"
+        "400":
+          description: Invalid asset data
+        "409":
+          description: Asset code already exists
+    get:
+      operationId: listAssets
+      summary: List assets using bounded offset pagination
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Asset page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Asset" }
+                  limit: { type: integer }
+                  offset: { type: integer }
+  /assets/{id}:
+    get:
+      operationId: getAsset
+      summary: Get an asset by UUID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Asset
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "404":
+          description: Asset not found
 components:
   schemas:
     HealthResponse:
@@ -26,3 +88,27 @@ components:
         status:
           type: string
           enum: [ok, ready]
+    RegisterAssetRequest:
+      type: object
+      additionalProperties: false
+      required: [asset_code, name, category_id, branch_id, acquisition_date, available_for_use_date, original_cost, transaction_currency, residual_value, useful_life_months]
+      properties:
+        asset_code: { type: string, minLength: 1, maxLength: 64 }
+        name: { type: string, minLength: 1, maxLength: 250 }
+        category_id: { type: string, format: uuid }
+        branch_id: { type: string, format: uuid }
+        acquisition_date: { type: string, format: date }
+        available_for_use_date: { type: string, format: date }
+        original_cost: { type: string, pattern: '^[0-9]+(\.[0-9]{1,4})?$' }
+        transaction_currency: { type: string, minLength: 3, maxLength: 3 }
+        residual_value: { type: string, pattern: '^[0-9]+(\.[0-9]{1,4})?$' }
+        useful_life_months: { type: integer, minimum: 1 }
+    Asset:
+      allOf:
+        - $ref: "#/components/schemas/RegisterAssetRequest"
+        - type: object
+          required: [id, status, version]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [draft, active, under_maintenance, disposed, written_off] }
+            version: { type: integer }
