@@ -100,6 +100,9 @@ All routes below require a valid bearer token and the current `admin` role:
 - `GET /api/v1/admin/users/{id}/branches`: read the user's branch grants.
 - `PUT /api/v1/admin/users/{id}/branches`: atomically replace the user's complete set of active-branch grants. Send `{"branch_ids":[]}` to revoke all grants.
 
+Depreciation preview:
+- `GET /api/v1/assets/{id}/depreciation-schedule?start_date=YYYY-MM-DD&rounding_scale=2` returns a non-posting financial straight-line schedule. Start date is explicit (no accounting convention is silently assumed); the schedule reconciles cumulative depreciation to cost less residual value, with the final period absorbing rounding differences. Tax depreciation and GL posting are separate future phases.
+
 Asset transfers:
 - `POST /api/v1/assets/{id}/transfer` moves an asset between branches for admin/asset_manager users only, requires grants to both branches, expected version, effective date and reason. The branch update and append-only transfer event are committed in one transaction.
 - `GET /api/v1/assets/{id}/transfers` returns transfer history. Disposed and written-off assets cannot be transferred.
