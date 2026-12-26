@@ -8,14 +8,13 @@ use efam_infrastructure::{
     migrations::run_postgres_migrations,
 };
 use serde::Serialize;
-use std::sync::Arc;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) db: DbPool,
-    pub(crate) assets: Arc<PgAssetRepository>,
+    pub(crate) assets: PgAssetRepository,
 }
 
 #[derive(Serialize)]
@@ -45,7 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("database migrations completed");
 
     let state = AppState {
-        assets: Arc::new(PgAssetRepository::new(db.clone())),
+        assets: PgAssetRepository::new(db.clone()),
         db,
     };
     let app = Router::new()
