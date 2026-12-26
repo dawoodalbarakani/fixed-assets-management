@@ -1823,7 +1823,7 @@ async fn cancel_depreciation_draft(
         })?;
 
     let run = sqlx::query(
-        "SELECT r.id, r.journal_entry_id, r.cancelled_at, j.status AS journal_status
+        "SELECT r.id, r.journal_entry_id, r.cancelled_at, r.batch_id, j.status AS journal_status
          FROM asset_depreciation_runs r
          JOIN gl_journal_entries j ON j.id = r.journal_entry_id
          WHERE r.asset_id = $1 AND r.depreciation_period_end = $2
@@ -1853,6 +1853,14 @@ async fn cancel_depreciation_draft(
     let journal_entry_id: Uuid = run.get("journal_entry_id");
     let journal_status: String = run.get("journal_status");
     let cancelled_at: Option<chrono::DateTime<chrono::Utc>> = run.get("cancelled_at");
+    let batch_id: Option<Uuid> = run.get("batch_id");
+    if batch_id.is_some() {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "batch_item_requires_batch_action",
+            "A depreciation draft belonging to a batch must be managed through its batch",
+        ));
+    }
     if cancelled_at.is_some() || journal_status != "draft" {
         return Err(error(
             StatusCode::CONFLICT,
