@@ -1,3 +1,4 @@
+mod admin;
 mod assets;
 mod auth;
 mod config;
@@ -62,11 +63,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.clone(),
         auth::require_auth,
     ));
+    let protected_admin = admin::router()
+        .route_layer(middleware::from_fn(admin::require_admin))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
     let app = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
         .route("/api/v1/health", get(live))
         .merge(auth::router())
+        .merge(protected_admin)
         .merge(protected_assets)
         .with_state(state);
 
