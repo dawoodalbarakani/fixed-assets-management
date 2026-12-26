@@ -13,8 +13,8 @@ use efam_domain::{
 use efam_infrastructure::asset_repository::{AssetLifecycleTransition, AssetTransferCommand};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use sqlx::Row;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::{AppState, auth::Claims};
@@ -732,7 +732,6 @@ async fn get_asset(
         }
     }
 }
-
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
