@@ -41,6 +41,29 @@ paths:
                 $ref: "#/components/schemas/LoginResponse"
         "401":
           description: Invalid username or password
+  /auth/password:
+    put:
+      operationId: changeOwnPassword
+      summary: Change the authenticated user's password
+      description: Requires a valid bearer token and the current password. The password hash update, session revocation through auth_version, and audit event commit atomically. All previously issued access tokens are invalidated after success.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password, minLength: 12 }
+      responses:
+        "204": { description: Password changed; all existing sessions revoked }
+        "400": { description: New password is too short or unchanged }
+        "401": { description: Missing/invalid bearer token or current password incorrect }
+        "409": { description: Password changed concurrently; authenticate again }
   /admin/audit-events:
     get:
       operationId: listAuditEvents
