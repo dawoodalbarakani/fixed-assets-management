@@ -1093,7 +1093,6 @@ async fn create_depreciation_draft(
     ))
 }
 
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CancelDepreciationDraftRequest {
@@ -1216,18 +1215,20 @@ async fn cancel_depreciation_draft(
         ));
     }
 
-    sqlx::query("UPDATE gl_journal_entries SET status = 'voided' WHERE id = $1 AND status = 'draft'")
-        .bind(journal_entry_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            tracing::error!(%e, "depreciation journal void failed");
-            error(
-                StatusCode::CONFLICT,
-                "journal_not_cancellable",
-                "Journal is no longer an active draft",
-            )
-        })?;
+    sqlx::query(
+        "UPDATE gl_journal_entries SET status = 'voided' WHERE id = $1 AND status = 'draft'",
+    )
+    .bind(journal_entry_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "depreciation journal void failed");
+        error(
+            StatusCode::CONFLICT,
+            "journal_not_cancellable",
+            "Journal is no longer an active draft",
+        )
+    })?;
 
     sqlx::query(
         "UPDATE asset_depreciation_runs
