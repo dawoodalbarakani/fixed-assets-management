@@ -259,6 +259,53 @@ paths:
         "401": { description: Missing or invalid bearer token }
         "403": { description: Administrator role required }
         "409": { description: Category code already exists }
+  /admin/asset-categories/{id}/accounts:
+    get:
+      operationId: getAssetCategoryAccountMapping
+      summary: Get fixed-asset posting accounts for a category (administrator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Category posting account mapping }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "404": { description: Category not found }
+    put:
+      operationId: setAssetCategoryAccountMapping
+      summary: Configure all five financial fixed-asset posting accounts (administrator only)
+      description: The asset account must be an active non-contra asset account; accumulated depreciation must be an active contra-asset; depreciation and disposal-loss accounts must be expenses; disposal gain must be revenue. All five accounts must be distinct.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id, disposal_gain_account_id, disposal_loss_account_id]
+              properties:
+                asset_account_id: { type: string, format: uuid }
+                accumulated_depreciation_account_id: { type: string, format: uuid }
+                depreciation_expense_account_id: { type: string, format: uuid }
+                disposal_gain_account_id: { type: string, format: uuid }
+                disposal_loss_account_id: { type: string, format: uuid }
+      responses:
+        "200": { description: Mapping saved and audited }
+        "400": { description: Account types, contra status or activity invalid }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "404": { description: Category not found }
   /admin/asset-categories/{id}:
     patch:
       operationId: setAssetCategoryActive
