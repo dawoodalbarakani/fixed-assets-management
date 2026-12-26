@@ -6,6 +6,17 @@ use efam_domain::{Asset, AssetStatus};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+pub struct AssetLifecycleTransition {
+    pub id: Uuid,
+    pub expected_version: i64,
+    pub expected_status: AssetStatus,
+    pub next_status: AssetStatus,
+    pub effective_date: NaiveDate,
+    pub reason: String,
+    pub actor_user_id: Uuid,
+    pub allowed_branches: Option<Vec<Uuid>>,
+}
+
 #[derive(Clone)]
 pub struct PgAssetRepository {
     pool: PgPool,
@@ -41,15 +52,18 @@ impl PgAssetRepository {
 
     pub async fn transition_status_scoped(
         &self,
-        id: Uuid,
-        expected_version: i64,
-        expected_status: AssetStatus,
-        next_status: AssetStatus,
-        effective_date: NaiveDate,
-        reason: &str,
-        actor_user_id: Uuid,
-        allowed_branches: Option<Vec<Uuid>>,
+        transition: AssetLifecycleTransition,
     ) -> Result<Asset, RegisterAssetError> {
+        let AssetLifecycleTransition {
+            id,
+            expected_version,
+            expected_status,
+            next_status,
+            effective_date,
+            reason,
+            actor_user_id,
+            allowed_branches,
+        } = transition;
         let action = match (expected_status, next_status) {
             (AssetStatus::Draft, AssetStatus::Active) => "activate",
             (AssetStatus::Active, AssetStatus::UnderMaintenance) => "start_maintenance",
