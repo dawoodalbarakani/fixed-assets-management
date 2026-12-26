@@ -1,4 +1,5 @@
 //! Core fixed-asset invariants. This crate has no HTTP or database dependencies.
+pub mod ledger;
 use chrono::{Duration, Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
