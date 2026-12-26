@@ -228,5 +228,143 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
         "unbalanced journals must not post"
     );
 
+
+    // A cancelled batch retains its journal and depreciation-run audit records.
+    let batch_id = Uuid::new_v4();
+    let batch_journal_id = Uuid::new_v4();
+    let batch_run_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO asset_depreciation_batches
+         (id, depreciation_period_end, item_count, total_depreciation_yer, created_by)
+         VALUES ($1, '2026-01-31', 1, 18.7500, $2)",
+    )
+    .bind(batch_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("create draft depreciation batch");
+    sqlx::query(
+        "INSERT INTO gl_journal_entries
+         (id, reference, description, journal_date, fiscal_period_id, currency, created_by, source_type, source_id)
+         VALUES ($1, 'DEP-BATCH-001', 'Batch depreciation', '2026-01-31', $2, 'YER', $3,
+                 'asset_depreciation', $4)",
+    )
+    .bind(batch_journal_id)
+    .bind(period_id)
+    .bind(user_id)
+    .bind(batch_run_id)
+    .execute(&pool)
+    .await
+    .expect("create batch draft journal");
+    sqlx::query(
+        "INSERT INTO asset_depreciation_runs
+         (id, asset_id, depreciation_period_end, depreciation_amount, journal_entry_id, created_by, batch_id)
+         VALUES ($1,$2,'2026-01-31',18.7500,$3,$4,$5)",
+    )
+    .bind(batch_run_id)
+    .bind(asset_id)
+    .bind(batch_journal_id)
+    .bind(user_id)
+    .bind(batch_id)
+    .execute(&pool)
+    .await
+    .expect("create batch depreciation run");
+
+    let mut cancel_tx = pool.begin().await.expect("begin batch cancellation");
+    sqlx::query("UPDATE gl_journal_entries SET status = 'voided' WHERE id = $1 AND status = 'draft'")
+        .bind(batch_journal_id)
+        .execute(&mut *cancel_tx)
+        .await
+        .expect("void draft batch journal");
+    sqlx::query(
+        "UPDATE asset_depreciation_runs
+         SET cancelled_at = NOW(), cancelled_by = $2, cancellation_reason = 'Integration test'
+         WHERE id = $1 AND cancelled_at IS NULL",
+    )
+    .bind(batch_run_id)
+    .bind(user_id)
+    .execute(&mut *cancel_tx)
+    .await
+    .expect("mark depreciation run cancelled");
+    sqlx::query(
+        "UPDATE asset_depreciation_batches
+         SET status = 'cancelled', cancelled_by = $2, cancelled_at = NOW(),
+             cancellation_reason = 'Integration test'
+         WHERE id = $1 AND status = 'draft'",
+    )
+    .bind(batch_id)
+    .bind(user_id)
+    .execute(&mut *cancel_tx)
+    .await
+    .expect("mark batch cancelled");
+    cancel_tx.commit().await.expect("commit batch cancellation");
+
+    let retained_status: String =
+        sqlx::query_scalar("SELECT status FROM gl_journal_entries WHERE id = $1")
+            .bind(batch_journal_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read retained batch journal");
+    let cancellation_state: (String, Option<Uuid>, Option<String>) = sqlx::query_as(
+        "SELECT b.status, r.cancelled_by, r.cancellation_reason
+         FROM asset_depreciation_batches b
+         JOIN asset_depreciation_runs r ON r.batch_id = b.id
+         WHERE b.id = $1",
+    )
+    .bind(batch_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read cancelled batch state");
+    assert_eq!(retained_status, "voided");
+    assert_eq!(cancellation_state.0, "cancelled");
+    assert_eq!(cancellation_state.1, Some(user_id));
+    assert_eq!(cancellation_state.2.as_deref(), Some("Integration test"));
+
+    // A failed batch-state update rolls back the preceding journal voiding.
+    let rollback_batch_id = Uuid::new_v4();
+    let rollback_journal_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO asset_depreciation_batches
+         (id, depreciation_period_end, item_count, total_depreciation_yer, created_by)
+         VALUES ($1, '2026-02-28', 1, 12.5000, $2)",
+    )
+    .bind(rollback_batch_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("create rollback test batch");
+    sqlx::query(
+        "INSERT INTO gl_journal_entries
+         (id, reference, description, journal_date, fiscal_period_id, currency, created_by)
+         VALUES ($1, 'DEP-BATCH-ROLLBACK', 'Rollback test', '2026-02-28', $2, 'YER', $3)",
+    )
+    .bind(rollback_journal_id)
+    .bind(period_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("create rollback test journal");
+    let mut rollback_tx = pool.begin().await.expect("begin rollback test transaction");
+    sqlx::query("UPDATE gl_journal_entries SET status = 'voided' WHERE id = $1")
+        .bind(rollback_journal_id)
+        .execute(&mut *rollback_tx)
+        .await
+        .expect("void journal inside rollback transaction");
+    let invalid_batch_update = sqlx::query(
+        "UPDATE asset_depreciation_batches SET status = 'cancelled' WHERE id = $1",
+    )
+    .bind(rollback_batch_id)
+    .execute(&mut *rollback_tx)
+    .await;
+    assert!(invalid_batch_update.is_err(), "cancelled batch requires cancellation metadata");
+    rollback_tx.rollback().await.expect("rollback partial batch cancellation");
+    let rolled_back_status: String =
+        sqlx::query_scalar("SELECT status FROM gl_journal_entries WHERE id = $1")
+            .bind(rollback_journal_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read journal after rollback");
+    assert_eq!(rolled_back_status, "draft");
+
     pool.close().await;
 }
