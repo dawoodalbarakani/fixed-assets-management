@@ -123,5 +123,104 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
         "asset lifecycle events must be immutable"
     );
 
+    let cash_account = Uuid::new_v4();
+    let clearing_account = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO gl_accounts (id, code, name, account_type) VALUES
+         ($1, '1000', 'Cash', 'asset'), ($2, '3000', 'Opening Equity', 'equity')",
+    )
+    .bind(cash_account)
+    .bind(clearing_account)
+    .execute(&pool)
+    .await
+    .expect("insert general ledger accounts");
+
+    let period_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO gl_fiscal_periods (id, code, name, start_date, end_date)
+         VALUES ($1, 'FY2026', 'Fiscal Year 2026', '2026-01-01', '2026-12-31')",
+    )
+    .bind(period_id)
+    .execute(&pool)
+    .await
+    .expect("insert fiscal period");
+
+    let journal_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO gl_journal_entries
+         (id, reference, description, journal_date, fiscal_period_id, currency, created_by)
+         VALUES ($1, 'OPEN-001', 'Opening balances', '2026-01-02', $2, 'YER', $3)",
+    )
+    .bind(journal_id)
+    .bind(period_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("create draft journal");
+
+    sqlx::query(
+        "INSERT INTO gl_journal_lines
+         (id, journal_entry_id, line_number, account_id, debit, credit,
+          currency, transaction_debit, transaction_credit, exchange_rate)
+         VALUES
+         ($1,$2,1,$3,1000,0,'YER',1000,0,1),
+         ($4,$2,2,$5,0,1000,'YER',0,1000,1)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(journal_id)
+    .bind(cash_account)
+    .bind(Uuid::new_v4())
+    .bind(clearing_account)
+    .execute(&pool)
+    .await
+    .expect("insert balanced journal lines");
+
+    sqlx::query("SELECT post_gl_journal_entry($1, $2)")
+        .bind(journal_id)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .expect("post balanced journal");
+
+    let posted_mutation =
+        sqlx::query("UPDATE gl_journal_entries SET description = 'tampered' WHERE id = $1")
+            .bind(journal_id)
+            .execute(&pool)
+            .await;
+    assert!(posted_mutation.is_err(), "posted journals must be immutable");
+
+    let unbalanced_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO gl_journal_entries
+         (id, reference, description, journal_date, fiscal_period_id, currency, created_by)
+         VALUES ($1, 'BAD-001', 'Unbalanced journal', '2026-01-03', $2, 'YER', $3)",
+    )
+    .bind(unbalanced_id)
+    .bind(period_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("create unbalanced draft journal");
+    sqlx::query(
+        "INSERT INTO gl_journal_lines
+         (id, journal_entry_id, line_number, account_id, debit, credit,
+          currency, transaction_debit, transaction_credit, exchange_rate)
+         VALUES ($1,$2,1,$3,500,0,'YER',500,0,1), ($4,$2,2,$5,0,400,'YER',0,400,1)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(unbalanced_id)
+    .bind(cash_account)
+    .bind(Uuid::new_v4())
+    .bind(clearing_account)
+    .execute(&pool)
+    .await
+    .expect("insert unbalanced draft lines");
+    let unbalanced_post = sqlx::query("SELECT post_gl_journal_entry($1, $2)")
+        .bind(unbalanced_id)
+        .bind(user_id)
+        .execute(&pool)
+        .await;
+    assert!(unbalanced_post.is_err(), "unbalanced journals must not post");
+
     pool.close().await;
 }
