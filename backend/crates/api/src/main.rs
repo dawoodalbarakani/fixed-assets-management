@@ -3,6 +3,7 @@ mod assets;
 mod auth;
 mod config;
 mod master_data;
+mod ledger;
 
 use axum::{Json, Router, extract::State, http::StatusCode, middleware, routing::get};
 use efam_infrastructure::{
@@ -80,12 +81,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.clone(),
             auth::require_auth,
         ));
+    let protected_ledger = ledger::router().route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        auth::require_auth,
+    ));
     let app = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
         .route("/api/v1/health", get(live))
         .merge(auth::router())
         .merge(protected_admin)
+        .merge(protected_ledger)
         .merge(protected_master_data)
         .merge(protected_master_data_admin)
         .merge(protected_assets)
