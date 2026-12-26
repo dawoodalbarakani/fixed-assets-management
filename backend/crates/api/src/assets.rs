@@ -9,6 +9,7 @@ use efam_application::asset_registry::{RegisterAssetError, RegisterAssetUseCase}
 use efam_domain::{Asset, AssetLifecycleAction, AssetTransitionError, RegisterAsset};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{AppState, auth::Claims};
@@ -17,7 +18,10 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/assets", post(register_asset).get(list_assets))
         .route("/api/v1/assets/{id}", get(get_asset))
-        .route("/api/v1/assets/{id}/lifecycle", post(transition_asset))
+        .route(
+            "/api/v1/assets/{id}/lifecycle",
+            get(get_asset_lifecycle_history).post(transition_asset),
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,6 +161,79 @@ async fn register_asset(
             ))
         }
     }
+}
+
+#[derive(Serialize)]
+struct AssetLifecycleEventResponse {
+    id: Uuid,
+    actor_user_id: Uuid,
+    action: String,
+    from_status: String,
+    to_status: String,
+    effective_date: NaiveDate,
+    reason: String,
+    asset_version: i64,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn get_asset_lifecycle_history(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<AssetLifecycleEventResponse>>, (StatusCode, Json<ApiError>)> {
+    let branches = allowed_branches(&state, &claims).await?;
+    let asset = state
+        .assets
+        .find_by_id_scoped(id, branches.as_deref())
+        .await
+        .map_err(|details| {
+            tracing::error!(?details, "asset lifecycle history access check failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Asset history could not be loaded",
+            )
+        })?;
+    if asset.is_none() {
+        return Err(error(
+            StatusCode::NOT_FOUND,
+            "asset_not_found",
+            "The requested asset was not found",
+        ));
+    }
+
+    let rows = sqlx::query(
+        "SELECT id, actor_user_id, action, from_status, to_status, effective_date, reason, asset_version, created_at
+         FROM asset_lifecycle_events
+         WHERE asset_id = $1
+         ORDER BY effective_date DESC, created_at DESC, id DESC",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|details| {
+        tracing::error!(?details, "asset lifecycle history query failed");
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "persistence_error",
+            "Asset history could not be loaded",
+        )
+    })?;
+    let events = rows
+        .into_iter()
+        .map(|row| AssetLifecycleEventResponse {
+            id: row.get("id"),
+            actor_user_id: row.get("actor_user_id"),
+            action: row.get("action"),
+            from_status: row.get("from_status"),
+            to_status: row.get("to_status"),
+            effective_date: row.get("effective_date"),
+            reason: row.get("reason"),
+            asset_version: row.get("asset_version"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+    Ok(Json(events))
 }
 
 #[derive(Debug, Deserialize)]
