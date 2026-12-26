@@ -114,11 +114,10 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
     .await
     .expect("insert lifecycle event");
 
-    let lifecycle_mutation =
-        sqlx::query("DELETE FROM asset_lifecycle_events WHERE id = $1")
-            .bind(lifecycle_event_id)
-            .execute(&pool)
-            .await;
+    let lifecycle_mutation = sqlx::query("DELETE FROM asset_lifecycle_events WHERE id = $1")
+        .bind(lifecycle_event_id)
+        .execute(&pool)
+        .await;
     assert!(
         lifecycle_mutation.is_err(),
         "asset lifecycle events must be immutable"
