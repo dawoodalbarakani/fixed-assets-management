@@ -1,6 +1,6 @@
 mod admin;
-mod assets;
 mod asset_accounting;
+mod assets;
 mod auth;
 mod config;
 mod ledger;
