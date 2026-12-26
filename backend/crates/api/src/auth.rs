@@ -103,9 +103,12 @@ fn normalize_username(value: &str) -> Result<String, &'static str> {
     Ok(username)
 }
 
-fn validate_password(password: &str) -> Result<(), &'static str> {
+pub(crate) fn validate_password(password: &str) -> Result<(), &'static str> {
     if password.len() < 12 {
         return Err("password must contain at least 12 characters");
+    }
+    if password.len() > 1024 {
+        return Err("password must not exceed 1024 bytes");
     }
     Ok(())
 }
@@ -121,6 +124,13 @@ async fn login(
             "Invalid username or password",
         )
     })?;
+    if input.password.len() > 1024 {
+        return Err(auth_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "Invalid username or password",
+        ));
+    }
 
     let row = sqlx::query_as::<_, (Uuid, String, String, i64)>(
         "SELECT id, password_hash, role, auth_version FROM users WHERE username = $1 AND is_active = TRUE",
