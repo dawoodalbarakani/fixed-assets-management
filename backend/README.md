@@ -100,6 +100,10 @@ All routes below require a valid bearer token and the current `admin` role:
 - `GET /api/v1/admin/users/{id}/branches`: read the user's branch grants.
 - `PUT /api/v1/admin/users/{id}/branches`: atomically replace the user's complete set of active-branch grants. Send `{"branch_ids":[]}` to revoke all grants.
 
+Asset transfers:
+- `POST /api/v1/assets/{id}/transfer` moves an asset between branches for admin/asset_manager users only, requires grants to both branches, expected version, effective date and reason. The branch update and append-only transfer event are committed in one transaction.
+- `GET /api/v1/assets/{id}/transfers` returns transfer history. Disposed and written-off assets cannot be transferred.
+
 Asset lifecycle:
 - `POST /api/v1/assets/{id}/lifecycle` supports `activate`, `start_maintenance`, and `complete_maintenance`. Each transition requires the expected asset version, effective date and reason; the database update and append-only lifecycle event are committed atomically. `GET /api/v1/assets/{id}/lifecycle` returns the scoped event history. A stale version returns HTTP 409.
 - Disposal and write-off are deliberately not exposed yet: they must be integrated with the accounting journal and gain/loss calculations before they can safely become terminal states.
