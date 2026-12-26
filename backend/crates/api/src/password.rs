@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{AppState, auth::Claims};
+use crate::{AppState, auth::{Claims, validate_password}};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,11 +44,18 @@ async fn change_password(
     Extension(claims): Extension<Claims>,
     Json(input): Json<ChangePasswordRequest>,
 ) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
-    if input.new_password.len() < 12 {
+    if validate_password(&input.new_password).is_err() {
         return Err(error(
             StatusCode::BAD_REQUEST,
-            "weak_password",
-            "New password must contain at least 12 characters",
+            "invalid_new_password",
+            "New password must contain between 12 and 1024 bytes",
+        ));
+    }
+    if input.current_password.is_empty() || input.current_password.len() > 1024 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_current_password",
+            "Current password must contain between 1 and 1024 bytes",
         ));
     }
     if input.current_password == input.new_password {
