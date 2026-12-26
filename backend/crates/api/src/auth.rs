@@ -24,6 +24,7 @@ const TOKEN_LIFETIME_SECONDS: u64 = 8 * 60 * 60;
 pub(crate) struct Claims {
     pub(crate) sub: String,
     pub(crate) role: String,
+    auth_version: i64,
     exp: usize,
 }
 
@@ -121,8 +122,8 @@ async fn login(
         )
     })?;
 
-    let row = sqlx::query_as::<_, (Uuid, String, String)>(
-        "SELECT id, password_hash, role FROM users WHERE username = $1 AND is_active = TRUE",
+    let row = sqlx::query_as::<_, (Uuid, String, String, i64)>(
+        "SELECT id, password_hash, role, auth_version FROM users WHERE username = $1 AND is_active = TRUE",
     )
     .bind(&username)
     .fetch_optional(&state.db)
@@ -136,7 +137,7 @@ async fn login(
         )
     })?;
 
-    let Some((user_id, stored_hash, role)) = row else {
+    let Some((user_id, stored_hash, role, auth_version)) = row else {
         return Err(auth_error(
             StatusCode::UNAUTHORIZED,
             "invalid_credentials",
@@ -177,6 +178,7 @@ async fn login(
     let claims = Claims {
         sub: user_id.to_string(),
         role: role.clone(),
+        auth_version,
         exp: (now + TOKEN_LIFETIME_SECONDS) as usize,
     };
     let token = encode(
@@ -227,8 +229,8 @@ pub(crate) async fn require_auth(
     .claims;
 
     let user_id = Uuid::parse_str(&claims.sub).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let current_role = sqlx::query_scalar::<_, String>(
-        "SELECT role FROM users WHERE id = $1 AND is_active = TRUE",
+    let current_user = sqlx::query_as::<_, (String, i64)>(
+        "SELECT role, auth_version FROM users WHERE id = $1 AND is_active = TRUE",
     )
     .bind(user_id)
     .fetch_optional(&state.db)
@@ -239,8 +241,13 @@ pub(crate) async fn require_auth(
     })?
     .ok_or(StatusCode::UNAUTHORIZED)?;
 
+    // Password resets increment auth_version, revoking all previously issued tokens.
+    if claims.auth_version != current_user.1 {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
     // Do not trust the role embedded at login time; role changes take effect immediately.
-    claims.role = current_role;
+    claims.role = current_user.0;
     request.extensions_mut().insert(claims);
     Ok(next.run(request).await)
 }
