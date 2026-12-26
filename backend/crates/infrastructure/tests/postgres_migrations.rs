@@ -187,7 +187,10 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
             .bind(journal_id)
             .execute(&pool)
             .await;
-    assert!(posted_mutation.is_err(), "posted journals must be immutable");
+    assert!(
+        posted_mutation.is_err(),
+        "posted journals must be immutable"
+    );
 
     let unbalanced_id = Uuid::new_v4();
     sqlx::query(
@@ -220,7 +223,10 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
         .bind(user_id)
         .execute(&pool)
         .await;
-    assert!(unbalanced_post.is_err(), "unbalanced journals must not post");
+    assert!(
+        unbalanced_post.is_err(),
+        "unbalanced journals must not post"
+    );
 
     pool.close().await;
 }
