@@ -1,28 +1,95 @@
-use axum::{routing::get, Json, Router};
+mod config;
+
+use axum::{
+    extract::State,
+    http::StatusCode,
+    routing::get,
+    Json, Router,
+};
+use efam_infrastructure::database::{connect_postgres, DbPool};
 use serde::Serialize;
+use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
+
+#[derive(Clone)]
+struct AppState {
+    db: DbPool,
+}
 
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
 }
 
-async fn health() -> Json<HealthResponse> {
+async fn live() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
+}
+
+async fn ready(
+    State(state): State<AppState>,
+) -> Result<Json<HealthResponse>, StatusCode> {
+    sqlx::query("SELECT 1")
+        .execute(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "database readiness check failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+
+    Ok(Json(HealthResponse { status: "ready" }))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
-    let app = Router::new().route("/health", get(health));
-    let address = std::env::var("EFAM_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
-    let listener = TcpListener::bind(&address).await?;
+    let config = config::AppConfig::from_env()?;
+    let db = connect_postgres(&config.database_url, config.database_max_connections).await?;
+    let state = AppState { db };
 
-    tracing::info!(%address, "EFAM API listening");
-    axum::serve(listener, app).await?;
+    let app = Router::new()
+        .route("/health/live", get(live))
+        .route("/health/ready", get(ready))
+        .route("/api/v1/health", get(live))
+        .with_state(state);
+
+    let listener = TcpListener::bind(config.bind_addr).await?;
+    tracing::info!(address = %config.bind_addr, "EFAM API listening");
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+
+    tracing::info!("shutdown signal received");
 }
