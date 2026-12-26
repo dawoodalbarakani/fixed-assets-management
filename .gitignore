@@ -1,0 +1,33 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Go
+/bin/
+/dist/
+/vendor/
+*.test
+coverage.out
+
+# JavaScript / TypeScript
+node_modules/
+.next/
+dist/
+build/
+.expo/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local data and uploads
+*.db
+*.sqlite
+*.sqlite3
+/storage/
+/uploads/
