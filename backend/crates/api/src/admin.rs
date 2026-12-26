@@ -157,7 +157,11 @@ async fn list_audit_events(
             "Limit must be 1-100 and offset must be non-negative",
         ));
     }
-    if query.target_type.as_ref().is_some_and(|value| value.len() > 40) {
+    if query
+        .target_type
+        .as_ref()
+        .is_some_and(|value| value.len() > 40)
+    {
         return Err(error(
             StatusCode::BAD_REQUEST,
             "invalid_target_type",
