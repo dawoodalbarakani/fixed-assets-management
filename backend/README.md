@@ -95,8 +95,14 @@ All routes below require a valid bearer token and the current `admin` role:
 - `GET /api/v1/admin/users?limit=50&offset=0`: list users (maximum page size 100).
 - `POST /api/v1/admin/users`: create a user with a normalized username, a password of at least 12 characters, and one of the supported roles.
 - `PATCH /api/v1/admin/users/{id}`: change role and/or active status. The API prevents self-lockout and prevents demoting or disabling the last active administrator.
+- `PUT /api/v1/admin/users/{id}/password`: reset a user's password (minimum 12 characters).
+- `GET /api/v1/admin/users/{id}/branches`: read the user's branch grants.
 - `PUT /api/v1/admin/users/{id}/branches`: atomically replace the user's complete set of active-branch grants. Send `{"branch_ids":[]}` to revoke all grants.
+
+Authenticated reference-data routes:
+- `GET /api/v1/branches`: list active branches visible to the caller; non-admin users only see explicitly granted branches.
+- `GET /api/v1/asset-categories`: list active asset categories.
 
 User creation, role/status changes, and branch-grant replacements write an audit event in the same database transaction. Passwords are stored as Argon2 hashes. Administrators have global branch visibility; all other roles require explicit branch grants. The current-role check runs against PostgreSQL on each authenticated request.
 
-These endpoints are an initial administration foundation. Password reset/change, branch/category CRUD, audit-event querying, login throttling, and full PostgreSQL integration tests remain outstanding.
+These endpoints are an initial administration foundation. Password reset/change, branch/category write APIs, audit-event querying, login throttling, and full PostgreSQL integration tests remain outstanding.
