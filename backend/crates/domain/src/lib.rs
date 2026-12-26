@@ -30,7 +30,7 @@ pub enum DepreciationError {
     DateOverflow,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DepreciationPeriod {
     pub period_number: u32,
     pub period_start: NaiveDate,
@@ -125,19 +125,22 @@ impl Asset {
         );
         let mut remaining = depreciable_base;
         let mut accumulated = Decimal::ZERO;
-        let mut schedule = Vec::with_capacity(self.useful_life_months as usize);
+        let mut schedule = Vec::new();
 
         for index in 0..self.useful_life_months {
+            let next_index = index
+                .checked_add(1)
+                .ok_or(DepreciationError::DateOverflow)?;
             let period_start = start_date
                 .checked_add_months(Months::new(index))
                 .ok_or(DepreciationError::DateOverflow)?;
             let next_start = start_date
-                .checked_add_months(Months::new(index + 1))
+                .checked_add_months(Months::new(next_index))
                 .ok_or(DepreciationError::DateOverflow)?;
             let period_end = next_start
                 .checked_sub_signed(Duration::days(1))
                 .ok_or(DepreciationError::DateOverflow)?;
-            let amount = if index + 1 == self.useful_life_months {
+            let amount = if next_index == self.useful_life_months {
                 remaining
             } else {
                 monthly_amount.min(remaining)
