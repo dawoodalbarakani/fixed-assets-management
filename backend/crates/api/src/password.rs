@@ -2,17 +2,15 @@ use argon2::{
     Argon2,
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng},
 };
-use axum::{
-    Extension, Json, Router,
-    extract::State,
-    http::StatusCode,
-    routing::put,
-};
+use axum::{Extension, Json, Router, extract::State, http::StatusCode, routing::put};
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{AppState, auth::{Claims, validate_password}};
+use crate::{
+    AppState,
+    auth::{Claims, validate_password},
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
