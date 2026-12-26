@@ -31,7 +31,8 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/admin/users", get(list_users).post(create_user))
         .route("/api/v1/admin/users/{id}", axum::routing::patch(update_user))
-        .route("/api/v1/admin/users/{id}/branches", put(replace_user_branches))
+        .route("/api/v1/admin/users/{id}/password", put(reset_user_password))
+        .route("/api/v1/admin/users/{id}/branches", get(get_user_branches).put(replace_user_branches))
 }
 
 pub(crate) async fn require_admin(
@@ -223,6 +224,55 @@ async fn update_user(
         .await.map_err(|e| { tracing::error!(%e, "audit insert failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "audit_error", "User could not be updated") })?;
     tx.commit().await.map_err(|e| { tracing::error!(%e, "user update commit failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "database_error", "User could not be updated") })?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResetPasswordRequest {
+    password: String,
+}
+
+async fn reset_user_password(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(user_id): Path<Uuid>,
+    Json(input): Json<ResetPasswordRequest>,
+) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
+    let actor = actor_id(&claims)?;
+    let password_hash = hash_password(&input.password)?;
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(%e, "password reset transaction failed");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "database_error", "Password could not be reset")
+    })?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+        .bind(user_id).fetch_one(&mut *tx).await
+        .map_err(|e| { tracing::error!(%e, "password reset user lookup failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "database_error", "Password could not be reset") })?;
+    if !exists {
+        return Err(error(StatusCode::NOT_FOUND, "user_not_found", "User was not found"));
+    }
+    sqlx::query("UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1")
+        .bind(user_id).bind(password_hash).execute(&mut *tx).await
+        .map_err(|e| { tracing::error!(%e, "password hash update failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "database_error", "Password could not be reset") })?;
+    audit(&mut tx, actor, "user.password_reset", "user", user_id, json!({"password_changed": true}))
+        .await.map_err(|e| { tracing::error!(%e, "password reset audit failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "audit_error", "Password could not be reset") })?;
+    tx.commit().await.map_err(|e| { tracing::error!(%e, "password reset commit failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "database_error", "Password could not be reset") })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_user_branches(
+    State(state): State<AppState>,
+    Path(user_id): Path<Uuid>,
+) -> Result<Json<Vec<BranchGrant>>, (StatusCode, Json<ApiError>)> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+        .bind(user_id).fetch_one(&state.db).await
+        .map_err(|e| { tracing::error!(%e, "branch grant user lookup failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "database_error", "Branch grants could not be loaded") })?;
+    if !exists {
+        return Err(error(StatusCode::NOT_FOUND, "user_not_found", "User was not found"));
+    }
+    let rows = sqlx::query_scalar::<_, Uuid>("SELECT branch_id FROM user_branch_access WHERE user_id = $1 ORDER BY branch_id")
+        .bind(user_id).fetch_all(&state.db).await
+        .map_err(|e| { tracing::error!(%e, "branch grants query failed"); error(StatusCode::INTERNAL_SERVER_ERROR, "database_error", "Branch grants could not be loaded") })?;
+    Ok(Json(rows.into_iter().map(|branch_id| BranchGrant { branch_id }).collect()))
 }
 
 #[derive(Deserialize)]
