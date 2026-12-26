@@ -23,6 +23,14 @@ pub enum AssetLifecycleAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssetTransferError {
+    SameBranch,
+    TerminalStatus,
+    ReasonRequired,
+    ReasonTooLong,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssetTransitionError {
     InvalidTransition,
     EffectiveDateBeforeAvailable,
@@ -73,6 +81,27 @@ pub struct RegisterAsset {
 }
 
 impl Asset {
+    pub fn validate_transfer(
+        &self,
+        destination_branch_id: Uuid,
+        reason: &str,
+    ) -> Result<(), AssetTransferError> {
+        if destination_branch_id == self.branch_id {
+            return Err(AssetTransferError::SameBranch);
+        }
+        if matches!(self.status, AssetStatus::Disposed | AssetStatus::WrittenOff) {
+            return Err(AssetTransferError::TerminalStatus);
+        }
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(AssetTransferError::ReasonRequired);
+        }
+        if reason.len() > 500 {
+            return Err(AssetTransferError::ReasonTooLong);
+        }
+        Ok(())
+    }
+
     pub fn transition(
         &self,
         action: AssetLifecycleAction,
@@ -237,6 +266,34 @@ mod tests {
                 "  ",
             ),
             Err(AssetTransitionError::ReasonRequired)
+        );
+    }
+
+    #[test]
+    fn validates_asset_transfer_rules() {
+        let asset = Asset::register(valid_input()).unwrap();
+        assert_eq!(
+            asset.validate_transfer(Uuid::nil(), "Move to another site"),
+            Err(AssetTransferError::SameBranch)
+        );
+        assert_eq!(
+            asset.validate_transfer(Uuid::new_v4(), "  "),
+            Err(AssetTransferError::ReasonRequired)
+        );
+        let destination = Uuid::new_v4();
+        assert_eq!(
+            asset.validate_transfer(destination, "Move to another site"),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn prevents_transfer_of_disposed_assets() {
+        let mut asset = Asset::register(valid_input()).unwrap();
+        asset.status = AssetStatus::Disposed;
+        assert_eq!(
+            asset.validate_transfer(Uuid::new_v4(), "Disposal completed"),
+            Err(AssetTransferError::TerminalStatus)
         );
     }
 
