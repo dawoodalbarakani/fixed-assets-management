@@ -1,5 +1,5 @@
 //! Core fixed-asset invariants. This crate has no HTTP or database dependencies.
-use chrono::NaiveDate;
+use chrono::{Duration, Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -20,6 +20,24 @@ pub enum AssetLifecycleAction {
     Activate,
     StartMaintenance,
     CompleteMaintenance,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DepreciationError {
+    InvalidStartDate,
+    InvalidRoundingScale,
+    InvalidAssetStatus,
+    DateOverflow,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DepreciationPeriod {
+    pub period_number: u32,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub depreciation_amount: Decimal,
+    pub accumulated_depreciation: Decimal,
+    pub net_book_value: Decimal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +99,63 @@ pub struct RegisterAsset {
 }
 
 impl Asset {
+    pub fn straight_line_schedule(
+        &self,
+        start_date: NaiveDate,
+        rounding_scale: u32,
+    ) -> Result<Vec<DepreciationPeriod>, DepreciationError> {
+        if start_date < self.available_for_use_date {
+            return Err(DepreciationError::InvalidStartDate);
+        }
+        if rounding_scale > 4 {
+            return Err(DepreciationError::InvalidRoundingScale);
+        }
+        if !matches!(
+            self.status,
+            AssetStatus::Active | AssetStatus::UnderMaintenance
+        ) {
+            return Err(DepreciationError::InvalidAssetStatus);
+        }
+
+        let depreciable_base = self.original_cost - self.residual_value;
+        let monthly_raw = depreciable_base / Decimal::from(self.useful_life_months);
+        let monthly_amount = monthly_raw.round_dp_with_strategy(
+            rounding_scale,
+            rust_decimal::RoundingStrategy::MidpointNearestEven,
+        );
+        let mut remaining = depreciable_base;
+        let mut accumulated = Decimal::ZERO;
+        let mut schedule = Vec::with_capacity(self.useful_life_months as usize);
+
+        for index in 0..self.useful_life_months {
+            let period_start = start_date
+                .checked_add_months(Months::new(index))
+                .ok_or(DepreciationError::DateOverflow)?;
+            let next_start = start_date
+                .checked_add_months(Months::new(index + 1))
+                .ok_or(DepreciationError::DateOverflow)?;
+            let period_end = next_start
+                .checked_sub_signed(Duration::days(1))
+                .ok_or(DepreciationError::DateOverflow)?;
+            let amount = if index + 1 == self.useful_life_months {
+                remaining
+            } else {
+                monthly_amount.min(remaining)
+            };
+            remaining -= amount;
+            accumulated += amount;
+            schedule.push(DepreciationPeriod {
+                period_number: index + 1,
+                period_start,
+                period_end,
+                depreciation_amount: amount,
+                accumulated_depreciation: accumulated,
+                net_book_value: self.original_cost - accumulated,
+            });
+        }
+        Ok(schedule)
+    }
+
     pub fn validate_transfer(
         &self,
         destination_branch_id: Uuid,
@@ -266,6 +341,39 @@ mod tests {
                 "  ",
             ),
             Err(AssetTransitionError::ReasonRequired)
+        );
+    }
+
+    #[test]
+    fn straight_line_schedule_reconciles_to_residual_value() {
+        let mut asset = Asset::register(valid_input()).unwrap();
+        asset.status = AssetStatus::Active;
+        let schedule = asset
+            .straight_line_schedule(
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                2,
+            )
+            .unwrap();
+        assert_eq!(schedule.len(), 48);
+        assert_eq!(
+            schedule.iter().map(|period| period.depreciation_amount).sum::<Decimal>(),
+            Decimal::from_str("900.00").unwrap()
+        );
+        assert_eq!(
+            schedule.last().unwrap().net_book_value,
+            Decimal::from_str("100.00").unwrap()
+        );
+    }
+
+    #[test]
+    fn depreciation_schedule_requires_active_asset_and_valid_start_date() {
+        let asset = Asset::register(valid_input()).unwrap();
+        assert_eq!(
+            asset.straight_line_schedule(
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                2,
+            ),
+            Err(DepreciationError::InvalidAssetStatus)
         );
     }
 
