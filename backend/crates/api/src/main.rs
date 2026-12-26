@@ -1,8 +1,8 @@
 mod admin;
 mod assets;
-mod master_data;
 mod auth;
 mod config;
+mod master_data;
 
 use axum::{Json, Router, extract::State, http::StatusCode, middleware, routing::get};
 use efam_infrastructure::{
@@ -70,10 +70,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let protected_master_data_admin = master_data::admin_router()
         .route_layer(middleware::from_fn(admin::require_admin))
-        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
     let protected_admin = admin::router()
         .route_layer(middleware::from_fn(admin::require_admin))
-        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
     let app = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))

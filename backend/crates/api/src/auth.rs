@@ -146,29 +146,52 @@ async fn login(
 
     let parsed_hash = PasswordHash::new(&stored_hash).map_err(|error| {
         tracing::error!(%error, "stored password hash is invalid");
-        auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
+        auth_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "authentication_unavailable",
+            "Authentication is temporarily unavailable",
+        )
     })?;
 
     if Argon2::default()
         .verify_password(input.password.as_bytes(), &parsed_hash)
         .is_err()
     {
-        return Err(auth_error(StatusCode::UNAUTHORIZED, "invalid_credentials", "Invalid username or password"));
+        return Err(auth_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "Invalid username or password",
+        ));
     }
 
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
-        auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
-    })?.as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| {
+            auth_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "authentication_unavailable",
+                "Authentication is temporarily unavailable",
+            )
+        })?
+        .as_secs();
     let claims = Claims {
         sub: user_id.to_string(),
         role: role.clone(),
         exp: (now + TOKEN_LIFETIME_SECONDS) as usize,
     };
-    let token = encode(&Header::default(), &claims, &EncodingKey::from_secret(state.jwt_secret.as_bytes()))
-        .map_err(|error| {
-            tracing::error!(%error, "JWT signing failed");
-            auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
-        })?;
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(state.jwt_secret.as_bytes()),
+    )
+    .map_err(|error| {
+        tracing::error!(%error, "JWT signing failed");
+        auth_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "authentication_unavailable",
+            "Authentication is temporarily unavailable",
+        )
+    })?;
 
     Ok(Json(LoginResponse {
         access_token: token,

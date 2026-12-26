@@ -25,7 +25,7 @@ impl PgAssetRepository {
             None => format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1"),
             Some(_) => {
                 format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1 AND branch_id = ANY($2)")
-            },
+            }
         };
         let mut statement = sqlx::query(&query).bind(id);
         if let Some(branches) = allowed_branches {
@@ -142,7 +142,9 @@ impl AssetRepository for PgAssetRepository {
         .await;
 
         match result {
-            Ok(query_result) if query_result.rows_affected() == 0 => Err(RegisterAssetError::NotFound),
+            Ok(query_result) if query_result.rows_affected() == 0 => {
+                Err(RegisterAssetError::NotFound)
+            }
             Ok(_) => Ok(()),
             Err(error) => {
                 if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {

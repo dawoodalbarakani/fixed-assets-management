@@ -195,8 +195,11 @@ async fn list_assets(
     Query(query): Query<AssetListQuery>,
 ) -> Result<Json<AssetPage>, (StatusCode, Json<ApiError>)> {
     let branches = allowed_branches(&state, &claims).await?;
-    let items = state.assets.list_scoped(query.limit, query.offset, branches.as_deref())
-        .await.map_err(|details| {
+    let items = state
+        .assets
+        .list_scoped(query.limit, query.offset, branches.as_deref())
+        .await
+        .map_err(|details| {
             tracing::error!(?details, "asset list query failed");
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
