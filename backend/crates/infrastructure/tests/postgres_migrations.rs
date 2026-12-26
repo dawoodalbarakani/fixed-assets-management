@@ -228,7 +228,6 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
         "unbalanced journals must not post"
     );
 
-
     // A cancelled batch retains its journal and depreciation-run audit records.
     let batch_id = Uuid::new_v4();
     let batch_journal_id = Uuid::new_v4();
@@ -271,11 +270,13 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
     .expect("create batch depreciation run");
 
     let mut cancel_tx = pool.begin().await.expect("begin batch cancellation");
-    sqlx::query("UPDATE gl_journal_entries SET status = 'voided' WHERE id = $1 AND status = 'draft'")
-        .bind(batch_journal_id)
-        .execute(&mut *cancel_tx)
-        .await
-        .expect("void draft batch journal");
+    sqlx::query(
+        "UPDATE gl_journal_entries SET status = 'voided' WHERE id = $1 AND status = 'draft'",
+    )
+    .bind(batch_journal_id)
+    .execute(&mut *cancel_tx)
+    .await
+    .expect("void draft batch journal");
     sqlx::query(
         "UPDATE asset_depreciation_runs
          SET cancelled_at = NOW(), cancelled_by = $2, cancellation_reason = 'Integration test'
@@ -350,14 +351,19 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
         .execute(&mut *rollback_tx)
         .await
         .expect("void journal inside rollback transaction");
-    let invalid_batch_update = sqlx::query(
-        "UPDATE asset_depreciation_batches SET status = 'cancelled' WHERE id = $1",
-    )
-    .bind(rollback_batch_id)
-    .execute(&mut *rollback_tx)
-    .await;
-    assert!(invalid_batch_update.is_err(), "cancelled batch requires cancellation metadata");
-    rollback_tx.rollback().await.expect("rollback partial batch cancellation");
+    let invalid_batch_update =
+        sqlx::query("UPDATE asset_depreciation_batches SET status = 'cancelled' WHERE id = $1")
+            .bind(rollback_batch_id)
+            .execute(&mut *rollback_tx)
+            .await;
+    assert!(
+        invalid_batch_update.is_err(),
+        "cancelled batch requires cancellation metadata"
+    );
+    rollback_tx
+        .rollback()
+        .await
+        .expect("rollback partial batch cancellation");
     let rolled_back_status: String =
         sqlx::query_scalar("SELECT status FROM gl_journal_entries WHERE id = $1")
             .bind(rollback_journal_id)

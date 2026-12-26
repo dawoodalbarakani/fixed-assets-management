@@ -1415,7 +1415,6 @@ async fn post_depreciation_batch(
     }))
 }
 
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DepreciationBatchCancelRequest {
@@ -1517,7 +1516,9 @@ async fn cancel_depreciation_batch(
         )
     })?;
     if let Some(allowed) = branches.as_ref()
-        && branch_ids.iter().any(|branch_id| !allowed.contains(branch_id))
+        && branch_ids
+            .iter()
+            .any(|branch_id| !allowed.contains(branch_id))
     {
         return Err(error(
             StatusCode::FORBIDDEN,
@@ -1548,7 +1549,8 @@ async fn cancel_depreciation_batch(
     })?;
     if rows.len() != expected_count as usize
         || rows.iter().any(|row| {
-            row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cancelled_at").is_some()
+            row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cancelled_at")
+                .is_some()
                 || row.get::<String, _>("journal_status") != "draft"
         })
     {
@@ -1559,10 +1561,12 @@ async fn cancel_depreciation_batch(
         ));
     }
 
-    let journal_ids: Vec<Uuid> = rows.iter()
+    let journal_ids: Vec<Uuid> = rows
+        .iter()
         .map(|row| row.get::<Uuid, _>("journal_entry_id"))
         .collect();
-    let run_ids: Vec<Uuid> = rows.iter()
+    let run_ids: Vec<Uuid> = rows
+        .iter()
         .map(|row| row.get::<Uuid, _>("run_id"))
         .collect();
 
