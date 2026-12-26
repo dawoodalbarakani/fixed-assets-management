@@ -1,0 +1,26 @@
+name: Temporary Rust formatter export
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format and commit canonical Rust source
+        working-directory: backend
+        run: |
+          cargo fmt --all
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crates/api/src/ledger.rs crates/domain/src/ledger.rs crates/api/src/main.rs crates/infrastructure/tests/postgres_migrations.rs
+          if git diff --cached --quiet; then
+            echo "No formatting changes"
+          else
+            git commit -m "style(backend): apply rustfmt to ledger integration"
+            git push
+          fi
