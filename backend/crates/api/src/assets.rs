@@ -9,9 +9,7 @@ use efam_application::asset_registry::{RegisterAssetError, RegisterAssetUseCase}
 use efam_domain::{
     Asset, AssetLifecycleAction, AssetTransferError, AssetTransitionError, RegisterAsset,
 };
-use efam_infrastructure::asset_repository::{
-    AssetLifecycleTransition, AssetTransferCommand,
-};
+use efam_infrastructure::asset_repository::{AssetLifecycleTransition, AssetTransferCommand};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -27,7 +25,10 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v1/assets/{id}/lifecycle",
             get(get_asset_lifecycle_history).post(transition_asset),
         )
-        .route("/api/v1/assets/{id}/transfers", get(get_asset_transfer_history))
+        .route(
+            "/api/v1/assets/{id}/transfers",
+            get(get_asset_transfer_history),
+        )
         .route("/api/v1/assets/{id}/transfer", post(transfer_asset))
 }
 
