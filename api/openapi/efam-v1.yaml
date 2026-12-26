@@ -533,6 +533,29 @@ paths:
                   offset: { type: integer }
         "401":
           description: Missing or invalid bearer token
+  /assets/{id}/depreciation/{period_end}/draft:
+    post:
+      operationId: createAssetDepreciationDraft
+      summary: Create a reviewable straight-line depreciation journal draft for one asset period
+      description: Requires admin or accountant. The period end must match the asset's anniversary-based schedule and fall within an open GL fiscal period. This initial posting workflow supports YER-denominated asset costs only; foreign-currency conversion is deliberately rejected until an approved period FX-rate workflow exists. Creates a draft only; posting is separate.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: period_end
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "201": { description: Depreciation run and draft journal created }
+        "400": { description: Period end does not match the asset schedule }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin or accountant role required, or branch access denied }
+        "404": { description: Asset not found in caller branch scope }
+        "409": { description: Asset not depreciable, mapping or fiscal period missing, foreign currency requires FX workflow, or period already generated }
   /assets/{id}/depreciation-schedule:
     get:
       operationId: previewStraightLineDepreciation
