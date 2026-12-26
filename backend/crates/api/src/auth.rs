@@ -4,8 +4,7 @@ use argon2::{
 };
 use axum::{
     Json, Router,
-    extract::Request,
-    extract::State,
+    extract::{Request, State},
     http::{StatusCode, header::AUTHORIZATION},
     middleware::Next,
     response::Response,
@@ -96,9 +95,7 @@ fn normalize_username(value: &str) -> Result<String, &'static str> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
     {
-        return Err(
-            "username must be 3-64 characters using letters, numbers, dot, underscore or hyphen",
-        );
+        return Err("username must be 3-64 characters using letters, numbers, dot, underscore or hyphen");
     }
     Ok(username)
 }
@@ -115,11 +112,7 @@ async fn login(
     Json(input): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, (StatusCode, Json<AuthError>)> {
     let username = normalize_username(&input.username).map_err(|_| {
-        auth_error(
-            StatusCode::UNAUTHORIZED,
-            "invalid_credentials",
-            "Invalid username or password",
-        )
+        auth_error(StatusCode::UNAUTHORIZED, "invalid_credentials", "Invalid username or password")
     })?;
 
     let row = sqlx::query_as::<_, (Uuid, String, String)>(
@@ -130,79 +123,41 @@ async fn login(
     .await
     .map_err(|error| {
         tracing::error!(%error, "user lookup failed during login");
-        auth_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "authentication_unavailable",
-            "Authentication is temporarily unavailable",
-        )
+        auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
     })?;
 
     let Some((user_id, stored_hash, role)) = row else {
-        return Err(auth_error(
-            StatusCode::UNAUTHORIZED,
-            "invalid_credentials",
-            "Invalid username or password",
-        ));
+        return Err(auth_error(StatusCode::UNAUTHORIZED, "invalid_credentials", "Invalid username or password"));
     };
 
     let parsed_hash = PasswordHash::new(&stored_hash).map_err(|error| {
         tracing::error!(%error, "stored password hash is invalid");
-        auth_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "authentication_unavailable",
-            "Authentication is temporarily unavailable",
-        )
+        auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
     })?;
 
-    if Argon2::default()
-        .verify_password(input.password.as_bytes(), &parsed_hash)
-        .is_err()
-    {
-        return Err(auth_error(
-            StatusCode::UNAUTHORIZED,
-            "invalid_credentials",
-            "Invalid username or password",
-        ));
+    if Argon2::default().verify_password(input.password.as_bytes(), &parsed_hash).is_err() {
+        return Err(auth_error(StatusCode::UNAUTHORIZED, "invalid_credentials", "Invalid username or password"));
     }
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| {
-            auth_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "authentication_unavailable",
-                "Authentication is temporarily unavailable",
-            )
-        })?
-        .as_secs();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
+        auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
+    })?.as_secs();
     let claims = Claims {
         sub: user_id.to_string(),
         role: role.clone(),
         exp: (now + TOKEN_LIFETIME_SECONDS) as usize,
     };
-    let token = encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(state.jwt_secret.as_bytes()),
-    )
-    .map_err(|error| {
-        tracing::error!(%error, "JWT signing failed");
-        auth_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "authentication_unavailable",
-            "Authentication is temporarily unavailable",
-        )
-    })?;
+    let token = encode(&Header::default(), &claims, &EncodingKey::from_secret(state.jwt_secret.as_bytes()))
+        .map_err(|error| {
+            tracing::error!(%error, "JWT signing failed");
+            auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
+        })?;
 
     Ok(Json(LoginResponse {
         access_token: token,
         token_type: "Bearer",
         expires_in: TOKEN_LIFETIME_SECONDS,
-        user: AuthenticatedUser {
-            id: user_id,
-            username,
-            role,
-        },
+        user: AuthenticatedUser { id: user_id, username, role },
     }))
 }
 
@@ -211,22 +166,34 @@ pub(crate) async fn require_auth(
     mut request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    let token = request
-        .headers()
-        .get(AUTHORIZATION)
+    let token = request.headers().get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .filter(|value| !value.is_empty())
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
-    let token_data = decode::<Claims>(
+    let mut claims = decode::<Claims>(
         token,
         &DecodingKey::from_secret(state.jwt_secret.as_bytes()),
         &Validation::default(),
-    )
-    .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    ).map_err(|_| StatusCode::UNAUTHORIZED)?.claims;
 
-    request.extensions_mut().insert(token_data.claims);
+    let user_id = Uuid::parse_str(&claims.sub).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let current_role = sqlx::query_scalar::<_, String>(
+        "SELECT role FROM users WHERE id = $1 AND is_active = TRUE",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "active user validation failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?
+    .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    // Do not trust the role embedded at login time; role changes take effect immediately.
+    claims.role = current_role;
+    request.extensions_mut().insert(claims);
     Ok(next.run(request).await)
 }
 
