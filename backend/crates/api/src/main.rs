@@ -68,6 +68,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.clone(),
         auth::require_auth,
     ));
+    let protected_master_data_admin = master_data::admin_router()
+        .route_layer(middleware::from_fn(admin::require_admin))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
     let protected_admin = admin::router()
         .route_layer(middleware::from_fn(admin::require_admin))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
@@ -78,6 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(auth::router())
         .merge(protected_admin)
         .merge(protected_master_data)
+        .merge(protected_master_data_admin)
         .merge(protected_assets)
         .with_state(state);
 
