@@ -1,8 +1,8 @@
 use axum::{
+    Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
-    Json, Router,
 };
 use chrono::NaiveDate;
 use efam_application::asset_registry::{AssetRepository, RegisterAssetError, RegisterAssetUseCase};
@@ -57,7 +57,11 @@ struct ApiError {
     message: &'static str,
 }
 
-fn error(status: StatusCode, code: &'static str, message: &'static str) -> (StatusCode, Json<ApiError>) {
+fn error(
+    status: StatusCode,
+    code: &'static str,
+    message: &'static str,
+) -> (StatusCode, Json<ApiError>) {
     (status, Json(ApiError { code, message }))
 }
 
@@ -68,15 +72,28 @@ async fn register_asset(
     let use_case = RegisterAssetUseCase::new(state.assets.clone());
     match use_case.execute(input.into()).await {
         Ok(asset) => Ok((StatusCode::CREATED, Json(asset))),
-        Err(RegisterAssetError::Validation(_)) =>
-            Err(error(StatusCode::BAD_REQUEST, "validation_error", "Asset data violates domain rules")),
-        Err(RegisterAssetError::DuplicateCode) =>
-            Err(error(StatusCode::CONFLICT, "duplicate_asset_code", "An asset with this code already exists")),
-        Err(RegisterAssetError::NotFound) =>
-            Err(error(StatusCode::NOT_FOUND, "not_found", "The requested resource was not found")),
+        Err(RegisterAssetError::Validation(_)) => Err(error(
+            StatusCode::BAD_REQUEST,
+            "validation_error",
+            "Asset data violates domain rules",
+        )),
+        Err(RegisterAssetError::DuplicateCode) => Err(error(
+            StatusCode::CONFLICT,
+            "duplicate_asset_code",
+            "An asset with this code already exists",
+        )),
+        Err(RegisterAssetError::NotFound) => Err(error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "The requested resource was not found",
+        )),
         Err(RegisterAssetError::Persistence(details)) => {
             tracing::error!(%details, "asset registration persistence failure");
-            Err(error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "The asset could not be saved"))
+            Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "The asset could not be saved",
+            ))
         }
     }
 }
@@ -100,8 +117,12 @@ impl TryFrom<AssetListQueryInput> for AssetListQuery {
     fn try_from(input: AssetListQueryInput) -> Result<Self, Self::Error> {
         let limit = input.limit.unwrap_or(25);
         let offset = input.offset.unwrap_or(0);
-        if !(1..=100).contains(&limit) { return Err("limit must be between 1 and 100"); }
-        if offset < 0 { return Err("offset must be zero or greater"); }
+        if !(1..=100).contains(&limit) {
+            return Err("limit must be between 1 and 100");
+        }
+        if offset < 0 {
+            return Err("offset must be zero or greater");
+        }
         Ok(Self { limit, offset })
     }
 }
@@ -117,11 +138,23 @@ async fn list_assets(
     State(state): State<AppState>,
     Query(query): Query<AssetListQuery>,
 ) -> Result<Json<AssetPage>, (StatusCode, Json<ApiError>)> {
-    let items = state.assets.list(query.limit, query.offset).await.map_err(|e| {
-        tracing::error!(error = ?e, "asset list query failed");
-        error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "Assets could not be loaded")
-    })?;
-    Ok(Json(AssetPage { items, limit: query.limit, offset: query.offset }))
+    let items = state
+        .assets
+        .list(query.limit, query.offset)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = ?e, "asset list query failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Assets could not be loaded",
+            )
+        })?;
+    Ok(Json(AssetPage {
+        items,
+        limit: query.limit,
+        offset: query.offset,
+    }))
 }
 
 async fn get_asset(
@@ -130,10 +163,18 @@ async fn get_asset(
 ) -> Result<Json<Asset>, (StatusCode, Json<ApiError>)> {
     match state.assets.find_by_id(id).await {
         Ok(Some(asset)) => Ok(Json(asset)),
-        Ok(None) => Err(error(StatusCode::NOT_FOUND, "asset_not_found", "The requested asset was not found")),
+        Ok(None) => Err(error(
+            StatusCode::NOT_FOUND,
+            "asset_not_found",
+            "The requested asset was not found",
+        )),
         Err(e) => {
             tracing::error!(error = ?e, "asset lookup failed");
-            Err(error(StatusCode::INTERNAL_SERVER_ERROR, "persistence_error", "Asset could not be loaded"))
+            Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Asset could not be loaded",
+            ))
         }
     }
 }

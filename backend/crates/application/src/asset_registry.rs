@@ -18,10 +18,14 @@ pub trait AssetRepository: Send + Sync {
     async fn list(&self, limit: i64, offset: i64) -> Result<Vec<Asset>, RegisterAssetError>;
 }
 
-pub struct RegisterAssetUseCase<R> { repository: R }
+pub struct RegisterAssetUseCase<R> {
+    repository: R,
+}
 
 impl<R: AssetRepository> RegisterAssetUseCase<R> {
-    pub fn new(repository: R) -> Self { Self { repository } }
+    pub fn new(repository: R) -> Self {
+        Self { repository }
+    }
 
     pub async fn execute(&self, input: RegisterAsset) -> Result<Asset, RegisterAssetError> {
         let asset = Asset::register(input).map_err(RegisterAssetError::Validation)?;

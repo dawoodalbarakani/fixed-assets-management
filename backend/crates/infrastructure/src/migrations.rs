@@ -1,5 +1,5 @@
 //! Versioned PostgreSQL migrations.
-use sqlx::{migrate::Migrator, PgPool};
+use sqlx::{PgPool, migrate::Migrator};
 
 // The migration directory is shared at backend/migrations/postgres.
 static POSTGRES_MIGRATOR: Migrator = sqlx::migrate!("../../migrations/postgres");

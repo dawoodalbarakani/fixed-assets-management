@@ -6,10 +6,14 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 #[derive(Clone)]
-pub struct PgAssetRepository { pool: PgPool }
+pub struct PgAssetRepository {
+    pool: PgPool,
+}
 
 impl PgAssetRepository {
-    pub fn new(pool: PgPool) -> Self { Self { pool } }
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
 }
 
 fn status_to_db(status: AssetStatus) -> &'static str {
@@ -29,7 +33,9 @@ fn status_from_db(value: &str) -> Result<AssetStatus, RegisterAssetError> {
         "under_maintenance" => Ok(AssetStatus::UnderMaintenance),
         "disposed" => Ok(AssetStatus::Disposed),
         "written_off" => Ok(AssetStatus::WrittenOff),
-        other => Err(RegisterAssetError::Persistence(format!("unknown asset status: {other}"))),
+        other => Err(RegisterAssetError::Persistence(format!(
+            "unknown asset status: {other}"
+        ))),
     }
 }
 
@@ -72,12 +78,21 @@ impl AssetRepository for PgAssetRepository {
                 residual_value, useful_life_months, status, version)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"#,
         )
-        .bind(asset.id).bind(&asset.asset_code).bind(&asset.name)
-        .bind(asset.category_id).bind(asset.branch_id).bind(asset.acquisition_date)
-        .bind(asset.available_for_use_date).bind(asset.original_cost)
-        .bind(&asset.transaction_currency).bind(asset.residual_value)
-        .bind(useful_life).bind(status_to_db(asset.status)).bind(asset.version)
-        .execute(&self.pool).await;
+        .bind(asset.id)
+        .bind(&asset.asset_code)
+        .bind(&asset.name)
+        .bind(asset.category_id)
+        .bind(asset.branch_id)
+        .bind(asset.acquisition_date)
+        .bind(asset.available_for_use_date)
+        .bind(asset.original_cost)
+        .bind(&asset.transaction_currency)
+        .bind(asset.residual_value)
+        .bind(useful_life)
+        .bind(status_to_db(asset.status))
+        .bind(asset.version)
+        .execute(&self.pool)
+        .await;
 
         result.map(|_| ()).map_err(|error| {
             if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {
@@ -90,14 +105,24 @@ impl AssetRepository for PgAssetRepository {
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Asset>, RegisterAssetError> {
         let query = format!("SELECT {ASSET_COLUMNS} FROM assets WHERE id = $1");
-        let row = sqlx::query(&query).bind(id).fetch_optional(&self.pool).await.map_err(db_error)?;
+        let row = sqlx::query(&query)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_error)?;
         row.map(map_row).transpose()
     }
 
     async fn list(&self, limit: i64, offset: i64) -> Result<Vec<Asset>, RegisterAssetError> {
-        let query = format!("SELECT {ASSET_COLUMNS} FROM assets ORDER BY asset_code, id LIMIT $1 OFFSET $2");
-        let rows = sqlx::query(&query).bind(limit).bind(offset)
-            .fetch_all(&self.pool).await.map_err(db_error)?;
+        let query = format!(
+            "SELECT {ASSET_COLUMNS} FROM assets ORDER BY asset_code, id LIMIT $1 OFFSET $2"
+        );
+        let rows = sqlx::query(&query)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?;
         rows.into_iter().map(map_row).collect()
     }
 }

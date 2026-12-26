@@ -2,10 +2,10 @@ mod assets;
 mod auth;
 mod config;
 
-use axum::{extract::State, http::StatusCode, middleware, routing::get, Json, Router};
+use axum::{Json, Router, extract::State, http::StatusCode, middleware, routing::get};
 use efam_infrastructure::{
     asset_repository::PgAssetRepository,
-    database::{connect_postgres, DbPool},
+    database::{DbPool, connect_postgres},
     migrations::run_postgres_migrations,
 };
 use serde::Serialize;
@@ -20,24 +20,31 @@ pub(crate) struct AppState {
 }
 
 #[derive(Serialize)]
-struct HealthResponse { status: &'static str }
+struct HealthResponse {
+    status: &'static str,
+}
 
 async fn live() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
 }
 
 async fn ready(State(state): State<AppState>) -> Result<Json<HealthResponse>, StatusCode> {
-    sqlx::query("SELECT 1").execute(&state.db).await.map_err(|error| {
-        tracing::error!(%error, "database readiness check failed");
-        StatusCode::SERVICE_UNAVAILABLE
-    })?;
+    sqlx::query("SELECT 1")
+        .execute(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "database readiness check failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
     Ok(Json(HealthResponse { status: "ready" }))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let config = config::AppConfig::from_env()?;
@@ -51,8 +58,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db,
         jwt_secret: config.jwt_secret,
     };
-    let protected_assets = assets::router()
-        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
+    let protected_assets = assets::router().route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        auth::require_auth,
+    ));
     let app = Router::new()
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
@@ -63,16 +72,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %config.bind_addr, "EFAM API listening");
-    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }
 
 async fn shutdown_signal() {
-    let ctrl_c = async { tokio::signal::ctrl_c().await.expect("failed to install Ctrl+C handler"); };
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
     #[cfg(unix)]
     let terminate = async {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler").recv().await;
+            .expect("failed to install SIGTERM handler")
+            .recv()
+            .await;
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
