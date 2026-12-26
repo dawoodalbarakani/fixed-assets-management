@@ -41,6 +41,104 @@ paths:
                 $ref: "#/components/schemas/LoginResponse"
         "401":
           description: Invalid username or password
+  /admin/users:
+    get:
+      operationId: listUsers
+      summary: List users (administrator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200": { description: User list }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+    post:
+      operationId: createUser
+      summary: Create a user (administrator only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password, role]
+              properties:
+                username: { type: string, minLength: 3, maxLength: 64 }
+                password: { type: string, format: password, minLength: 12 }
+                role: { type: string, enum: [admin, asset_manager, accountant, auditor, viewer] }
+      responses:
+        "201": { description: User created }
+        "400": { description: Invalid username, password or role }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "409": { description: Username already exists }
+  /admin/users/{id}:
+    patch:
+      operationId: updateUser
+      summary: Change a user's role or active status (administrator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                role: { type: string, enum: [admin, asset_manager, accountant, auditor, viewer] }
+                is_active: { type: boolean }
+      responses:
+        "204": { description: User updated }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "404": { description: User not found }
+        "409": { description: Last active administrator or self-lockout protection }
+  /admin/users/{id}/branches:
+    put:
+      operationId: replaceUserBranchAccess
+      summary: Replace all branch grants for a user (administrator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branch_ids]
+              properties:
+                branch_ids:
+                  type: array
+                  uniqueItems: true
+                  items: { type: string, format: uuid }
+      responses:
+        "200": { description: Branch grants replaced }
+        "400": { description: Unknown, inactive or duplicate branch }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "404": { description: User not found }
   /assets:
     post:
       operationId: registerAsset
