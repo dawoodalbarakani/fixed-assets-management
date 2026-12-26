@@ -556,6 +556,39 @@ paths:
         "403": { description: Admin or accountant role required, or branch access denied }
         "404": { description: Asset not found in caller branch scope }
         "409": { description: Asset not depreciable, mapping or fiscal period missing, foreign currency requires FX workflow, or period already generated }
+  /assets/{id}/depreciation/{period_end}/cancel:
+    post:
+      operationId: cancelAssetDepreciationDraft
+      summary: Cancel an unposted depreciation draft without deleting its audit trail
+      description: Requires admin or accountant. Only draft journals can be voided. Posted or reversed journals are not cancellable. A cancellation reason is mandatory; the cancelled period may then be regenerated.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: period_end
+          required: true
+          schema: { type: string, format: date }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Draft cancelled; journal retained with voided status }
+        "400": { description: Cancellation reason is invalid }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin or accountant role required, or branch access denied }
+        "404": { description: Asset or depreciation run not found }
+        "409": { description: Journal is posted, reversed, or already cancelled }
   /assets/{id}/depreciation-schedule:
     get:
       operationId: previewStraightLineDepreciation
