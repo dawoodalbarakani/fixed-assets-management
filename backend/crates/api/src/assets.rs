@@ -49,6 +49,10 @@ pub(crate) fn router() -> Router<AppState> {
             post(post_depreciation_batch),
         )
         .route(
+            "/api/v1/depreciation/batches/{id}/cancel",
+            post(cancel_depreciation_batch),
+        )
+        .route(
             "/api/v1/assets/{id}/depreciation/{period_end}/draft",
             post(create_depreciation_draft),
         )
@@ -1407,6 +1411,272 @@ async fn post_depreciation_batch(
     Ok(Json(DepreciationBatchPostResponse {
         batch_id,
         status: "posted",
+        item_count: rows.len(),
+    }))
+}
+
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DepreciationBatchCancelRequest {
+    reason: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DepreciationBatchCancelResponse {
+    batch_id: Uuid,
+    status: &'static str,
+    item_count: usize,
+}
+
+async fn cancel_depreciation_batch(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(batch_id): Path<Uuid>,
+    Json(input): Json<DepreciationBatchCancelRequest>,
+) -> Result<Json<DepreciationBatchCancelResponse>, (StatusCode, Json<ApiError>)> {
+    if !matches!(claims.role.as_str(), "admin" | "accountant") {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "insufficient_permissions",
+            "Administrator or accountant role is required",
+        ));
+    }
+    let reason = input.reason.trim();
+    if reason.is_empty() || reason.chars().count() > 500 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_cancellation_reason",
+            "Cancellation reason must contain between 1 and 500 characters",
+        ));
+    }
+    let actor = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_identity",
+            "Invalid user identity",
+        )
+    })?;
+    let branches = allowed_branches(&state, &claims).await?;
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(%e, "depreciation batch cancellation transaction start failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Depreciation batch could not be cancelled",
+        )
+    })?;
+
+    let batch = sqlx::query(
+        "SELECT status, item_count FROM asset_depreciation_batches
+         WHERE id = $1 FOR UPDATE",
+    )
+    .bind(batch_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "depreciation batch cancellation lookup failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Depreciation batch could not be loaded",
+        )
+    })?
+    .ok_or_else(|| {
+        error(
+            StatusCode::NOT_FOUND,
+            "batch_not_found",
+            "Depreciation batch was not found",
+        )
+    })?;
+    let status: String = batch.get("status");
+    if status != "draft" {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "batch_not_draft",
+            "Only draft depreciation batches can be cancelled",
+        ));
+    }
+    let expected_count: i32 = batch.get("item_count");
+
+    let branch_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT a.branch_id
+         FROM asset_depreciation_runs r
+         JOIN assets a ON a.id = r.asset_id
+         WHERE r.batch_id = $1",
+    )
+    .bind(batch_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "batch cancellation branch scope lookup failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Batch branch access could not be checked",
+        )
+    })?;
+    if let Some(allowed) = branches.as_ref()
+        && branch_ids.iter().any(|branch_id| !allowed.contains(branch_id))
+    {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "branch_access_denied",
+            "You no longer have access to every branch represented in this batch",
+        ));
+    }
+
+    let rows = sqlx::query(
+        "SELECT r.id AS run_id, r.journal_entry_id, r.cancelled_at,
+                j.status AS journal_status
+         FROM asset_depreciation_runs r
+         JOIN gl_journal_entries j ON j.id = r.journal_entry_id
+         WHERE r.batch_id = $1
+         ORDER BY r.asset_id
+         FOR UPDATE OF r, j",
+    )
+    .bind(batch_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "batch cancellation item locking failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Batch items could not be locked",
+        )
+    })?;
+    if rows.len() != expected_count as usize
+        || rows.iter().any(|row| {
+            row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cancelled_at").is_some()
+                || row.get::<String, _>("journal_status") != "draft"
+        })
+    {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "batch_incomplete",
+            "Every batch item must still have an uncancelled draft journal before cancellation",
+        ));
+    }
+
+    let journal_ids: Vec<Uuid> = rows.iter()
+        .map(|row| row.get::<Uuid, _>("journal_entry_id"))
+        .collect();
+    let run_ids: Vec<Uuid> = rows.iter()
+        .map(|row| row.get::<Uuid, _>("run_id"))
+        .collect();
+
+    let journal_update = sqlx::query(
+        "UPDATE gl_journal_entries
+         SET status = 'voided'
+         WHERE id = ANY($1) AND status = 'draft'",
+    )
+    .bind(&journal_ids)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "batch draft journals could not be voided");
+        error(
+            StatusCode::CONFLICT,
+            "batch_cancellation_failed",
+            "Batch journals could not be cancelled",
+        )
+    })?;
+    if journal_update.rows_affected() != expected_count as u64 {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "batch_incomplete",
+            "Not every batch journal remained in draft status",
+        ));
+    }
+
+    let run_update = sqlx::query(
+        "UPDATE asset_depreciation_runs
+         SET cancelled_at = NOW(), cancelled_by = $2, cancellation_reason = $3
+         WHERE id = ANY($1) AND cancelled_at IS NULL",
+    )
+    .bind(&run_ids)
+    .bind(actor)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "batch depreciation runs could not be cancelled");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Batch depreciation runs could not be cancelled",
+        )
+    })?;
+    if run_update.rows_affected() != expected_count as u64 {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "batch_incomplete",
+            "Not every depreciation run could be cancelled",
+        ));
+    }
+
+    let batch_update = sqlx::query(
+        "UPDATE asset_depreciation_batches
+         SET status = 'cancelled', cancelled_by = $2, cancelled_at = NOW(),
+             cancellation_reason = $3
+         WHERE id = $1 AND status = 'draft'",
+    )
+    .bind(batch_id)
+    .bind(actor)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "depreciation batch cancellation status update failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Batch cancellation status could not be saved",
+        )
+    })?;
+    if batch_update.rows_affected() != 1 {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "batch_not_draft",
+            "Only draft depreciation batches can be cancelled",
+        ));
+    }
+
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_user_id, action, target_type, target_id, details)
+         VALUES ($1,$2,'asset.depreciation.batch_cancelled','asset_depreciation_batch',$3,$4)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor)
+    .bind(batch_id)
+    .bind(serde_json::json!({
+        "item_count": rows.len(),
+        "journal_entry_ids": journal_ids,
+        "reason": reason
+    }))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "batch cancellation audit insert failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "audit_failed",
+            "Batch cancellation audit could not be recorded",
+        )
+    })?;
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(%e, "batch cancellation commit failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Depreciation batch cancellation could not be committed",
+        )
+    })?;
+    Ok(Json(DepreciationBatchCancelResponse {
+        batch_id,
+        status: "cancelled",
         item_count: rows.len(),
     }))
 }
