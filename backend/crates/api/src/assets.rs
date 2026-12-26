@@ -160,6 +160,11 @@ async fn register_asset(
             "concurrency_conflict",
             "The asset changed; reload it and retry",
         )),
+        Err(RegisterAssetError::InvalidEffectiveDate) => Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_effective_date",
+            "The effective date is earlier than the asset's latest recorded event",
+        )),
         Err(RegisterAssetError::NotFound) => Err(error(
             StatusCode::NOT_FOUND,
             "not_found",
