@@ -95,7 +95,9 @@ fn normalize_username(value: &str) -> Result<String, &'static str> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
     {
-        return Err(\n            "username must be 3-64 characters using letters, numbers, dot, underscore or hyphen",\n        );
+        return Err(
+            "username must be 3-64 characters using letters, numbers, dot, underscore or hyphen",
+        );
     }
     Ok(username)
 }
@@ -112,7 +114,11 @@ async fn login(
     Json(input): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, (StatusCode, Json<AuthError>)> {
     let username = normalize_username(&input.username).map_err(|_| {
-        auth_error(\n            StatusCode::UNAUTHORIZED,\n            "invalid_credentials",\n            "Invalid username or password",\n        )
+        auth_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "Invalid username or password",
+        )
     })?;
 
     let row = sqlx::query_as::<_, (Uuid, String, String)>(
@@ -123,11 +129,19 @@ async fn login(
     .await
     .map_err(|error| {
         tracing::error!(%error, "user lookup failed during login");
-        auth_error(\n            StatusCode::INTERNAL_SERVER_ERROR,\n            "authentication_unavailable",\n            "Authentication is temporarily unavailable",\n        )
+        auth_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "authentication_unavailable",
+            "Authentication is temporarily unavailable",
+        )
     })?;
 
     let Some((user_id, stored_hash, role)) = row else {
-        return Err(auth_error(\n            StatusCode::UNAUTHORIZED,\n            "invalid_credentials",\n            "Invalid username or password",\n        ));
+        return Err(auth_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "Invalid username or password",
+        ));
     };
 
     let parsed_hash = PasswordHash::new(&stored_hash).map_err(|error| {
@@ -135,7 +149,10 @@ async fn login(
         auth_error(StatusCode::INTERNAL_SERVER_ERROR, "authentication_unavailable", "Authentication is temporarily unavailable")
     })?;
 
-    if Argon2::default()\n        .verify_password(input.password.as_bytes(), &parsed_hash)\n        .is_err()\n    {
+    if Argon2::default()
+        .verify_password(input.password.as_bytes(), &parsed_hash)
+        .is_err()
+    {
         return Err(auth_error(StatusCode::UNAUTHORIZED, "invalid_credentials", "Invalid username or password"));
     }
 
@@ -157,7 +174,11 @@ async fn login(
         access_token: token,
         token_type: "Bearer",
         expires_in: TOKEN_LIFETIME_SECONDS,
-        user: AuthenticatedUser {\n            id: user_id,\n            username,\n            role,\n        },
+        user: AuthenticatedUser {
+            id: user_id,
+            username,
+            role,
+        },
     }))
 }
 
@@ -166,7 +187,9 @@ pub(crate) async fn require_auth(
     mut request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    let token = request\n        .headers()\n        .get(AUTHORIZATION)
+    let token = request
+        .headers()
+        .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .filter(|value| !value.is_empty())
@@ -176,7 +199,9 @@ pub(crate) async fn require_auth(
         token,
         &DecodingKey::from_secret(state.jwt_secret.as_bytes()),
         &Validation::default(),
-    )\n    .map_err(|_| StatusCode::UNAUTHORIZED)?\n    .claims;
+    )
+    .map_err(|_| StatusCode::UNAUTHORIZED)?
+    .claims;
 
     let user_id = Uuid::parse_str(&claims.sub).map_err(|_| StatusCode::UNAUTHORIZED)?;
     let current_role = sqlx::query_scalar::<_, String>(
