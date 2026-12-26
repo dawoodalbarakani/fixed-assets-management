@@ -39,6 +39,10 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v1/assets/{id}/depreciation/{period_end}/draft",
             post(create_depreciation_draft),
         )
+        .route(
+            "/api/v1/assets/{id}/depreciation/{period_end}/cancel",
+            post(cancel_depreciation_draft),
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -845,6 +849,7 @@ async fn create_depreciation_draft(
              JOIN gl_journal_entries j ON j.id = r.journal_entry_id
              WHERE r.asset_id = $1
                AND r.depreciation_period_end = ANY($2)
+               AND r.cancelled_at IS NULL
                AND j.status = 'posted'",
         )
         .bind(id)
@@ -1086,6 +1091,201 @@ async fn create_depreciation_draft(
             journal_status: "draft",
         }),
     ))
+}
+
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelDepreciationDraftRequest {
+    reason: String,
+}
+
+#[derive(Debug, Serialize)]
+struct CancelDepreciationDraftResponse {
+    run_id: Uuid,
+    journal_entry_id: Uuid,
+    status: &'static str,
+}
+
+async fn cancel_depreciation_draft(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path((id, period_end)): Path<(Uuid, NaiveDate)>,
+    Json(input): Json<CancelDepreciationDraftRequest>,
+) -> Result<Json<CancelDepreciationDraftResponse>, (StatusCode, Json<ApiError>)> {
+    if !matches!(claims.role.as_str(), "admin" | "accountant") {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "insufficient_permissions",
+            "Administrator or accountant role is required",
+        ));
+    }
+    let reason = input.reason.trim().to_owned();
+    if reason.is_empty() || reason.len() > 500 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_cancellation_reason",
+            "Cancellation reason must contain between 1 and 500 characters",
+        ));
+    }
+    let actor = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_identity",
+            "Invalid user identity",
+        )
+    })?;
+    let branches = allowed_branches(&state, &claims).await?;
+    state
+        .assets
+        .find_by_id_scoped(id, branches.as_deref())
+        .await
+        .map_err(|details| {
+            tracing::error!(?details, "depreciation cancellation asset lookup failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Asset could not be loaded",
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "asset_not_found",
+                "Asset was not found",
+            )
+        })?;
+
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(%e, "depreciation cancellation transaction start failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Depreciation draft could not be cancelled",
+        )
+    })?;
+    sqlx::query("SELECT id FROM assets WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| {
+            tracing::error!(%e, "depreciation cancellation asset lock failed");
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "database_error",
+                "Asset could not be locked",
+            )
+        })?;
+
+    let run = sqlx::query(
+        "SELECT r.id, r.journal_entry_id, r.cancelled_at, j.status AS journal_status
+         FROM asset_depreciation_runs r
+         JOIN gl_journal_entries j ON j.id = r.journal_entry_id
+         WHERE r.asset_id = $1 AND r.depreciation_period_end = $2
+         FOR UPDATE OF r, j",
+    )
+    .bind(id)
+    .bind(period_end)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "depreciation cancellation lookup failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Depreciation run could not be loaded",
+        )
+    })?
+    .ok_or_else(|| {
+        error(
+            StatusCode::NOT_FOUND,
+            "depreciation_run_not_found",
+            "No depreciation run exists for this asset and period",
+        )
+    })?;
+
+    let run_id: Uuid = run.get("id");
+    let journal_entry_id: Uuid = run.get("journal_entry_id");
+    let journal_status: String = run.get("journal_status");
+    let cancelled_at: Option<chrono::DateTime<chrono::Utc>> = run.get("cancelled_at");
+    if cancelled_at.is_some() || journal_status != "draft" {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "depreciation_draft_not_cancellable",
+            "Only an active draft journal can be cancelled; posted or previously cancelled runs are immutable",
+        ));
+    }
+
+    sqlx::query("UPDATE gl_journal_entries SET status = 'voided' WHERE id = $1 AND status = 'draft'")
+        .bind(journal_entry_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            tracing::error!(%e, "depreciation journal void failed");
+            error(
+                StatusCode::CONFLICT,
+                "journal_not_cancellable",
+                "Journal is no longer an active draft",
+            )
+        })?;
+
+    sqlx::query(
+        "UPDATE asset_depreciation_runs
+         SET cancelled_at = NOW(), cancelled_by = $2, cancellation_reason = $3
+         WHERE id = $1 AND cancelled_at IS NULL",
+    )
+    .bind(run_id)
+    .bind(actor)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "depreciation run cancellation update failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Depreciation run could not be cancelled",
+        )
+    })?;
+
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_user_id, action, target_type, target_id, details)
+         VALUES ($1,$2,'asset.depreciation.draft_cancelled','asset_depreciation_run',$3,$4)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor)
+    .bind(run_id)
+    .bind(serde_json::json!({
+        "asset_id": id,
+        "journal_entry_id": journal_entry_id,
+        "period_end": period_end,
+        "reason": reason
+    }))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "depreciation cancellation audit insert failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "audit_failed",
+            "Cancellation audit could not be recorded",
+        )
+    })?;
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(%e, "depreciation cancellation transaction commit failed");
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Depreciation draft could not be cancelled",
+        )
+    })?;
+
+    Ok(Json(CancelDepreciationDraftResponse {
+        run_id,
+        journal_entry_id,
+        status: "cancelled",
+    }))
 }
 
 #[cfg(test)]
