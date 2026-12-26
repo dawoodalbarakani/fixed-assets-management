@@ -17,6 +17,17 @@ pub struct AssetLifecycleTransition {
     pub allowed_branches: Option<Vec<Uuid>>,
 }
 
+pub struct AssetTransferCommand {
+    pub asset_id: Uuid,
+    pub expected_version: i64,
+    pub from_branch_id: Uuid,
+    pub to_branch_id: Uuid,
+    pub effective_date: NaiveDate,
+    pub reason: String,
+    pub actor_user_id: Uuid,
+    pub allowed_branches: Option<Vec<Uuid>>,
+}
+
 #[derive(Clone)]
 pub struct PgAssetRepository {
     pool: PgPool,
@@ -48,6 +59,60 @@ impl PgAssetRepository {
             .await
             .map_err(db_error)?;
         row.map(map_row).transpose()
+    }
+
+    pub async fn transfer_branch_scoped(
+        &self,
+        transfer: AssetTransferCommand,
+    ) -> Result<Asset, RegisterAssetError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let row = sqlx::query(
+            r#"UPDATE assets
+               SET branch_id = $3, version = version + 1, updated_at = NOW()
+               WHERE id = $1
+                 AND version = $2
+                 AND branch_id = $4
+                 AND status NOT IN ('disposed', 'written_off')
+                 AND ($5::uuid[] IS NULL OR branch_id = ANY($5))
+                 AND EXISTS (
+                     SELECT 1 FROM branches
+                     WHERE id = $3 AND is_active = TRUE
+                 )
+               RETURNING id, asset_code, name, category_id, branch_id, acquisition_date,
+                         available_for_use_date, original_cost, transaction_currency,
+                         residual_value, useful_life_months, status, version"#,
+        )
+        .bind(transfer.asset_id)
+        .bind(transfer.expected_version)
+        .bind(transfer.to_branch_id)
+        .bind(transfer.from_branch_id)
+        .bind(&transfer.allowed_branches)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .ok_or(RegisterAssetError::Conflict)?;
+
+        let updated_asset = map_row(row)?;
+        sqlx::query(
+            r#"INSERT INTO asset_transfer_events
+               (id, asset_id, actor_user_id, from_branch_id, to_branch_id,
+                effective_date, reason, asset_version)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(transfer.asset_id)
+        .bind(transfer.actor_user_id)
+        .bind(transfer.from_branch_id)
+        .bind(transfer.to_branch_id)
+        .bind(transfer.effective_date)
+        .bind(transfer.reason.trim())
+        .bind(updated_asset.version)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+
+        tx.commit().await.map_err(db_error)?;
+        Ok(updated_asset)
     }
 
     pub async fn transition_status_scoped(
