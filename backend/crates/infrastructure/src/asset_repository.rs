@@ -121,7 +121,9 @@ impl AssetRepository for PgAssetRepository {
                (id, asset_code, name, category_id, branch_id, acquisition_date,
                 available_for_use_date, original_cost, transaction_currency,
                 residual_value, useful_life_months, status, version)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"#,
+               SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+               WHERE EXISTS (SELECT 1 FROM asset_categories WHERE id = $4 AND is_active = TRUE)
+                 AND EXISTS (SELECT 1 FROM branches WHERE id = $5 AND is_active = TRUE)"#,
         )
         .bind(asset.id)
         .bind(&asset.asset_code)
@@ -139,13 +141,17 @@ impl AssetRepository for PgAssetRepository {
         .execute(&self.pool)
         .await;
 
-        result.map(|_| ()).map_err(|error| {
-            if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {
-                RegisterAssetError::DuplicateCode
-            } else {
-                RegisterAssetError::Persistence(error.to_string())
+        match result {
+            Ok(query_result) if query_result.rows_affected() == 0 => Err(RegisterAssetError::NotFound),
+            Ok(_) => Ok(()),
+            Err(error) => {
+                if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {
+                    Err(RegisterAssetError::DuplicateCode)
+                } else {
+                    Err(RegisterAssetError::Persistence(error.to_string()))
+                }
             }
-        })
+        }
     }
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Asset>, RegisterAssetError> {
