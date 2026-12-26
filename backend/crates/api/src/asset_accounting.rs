@@ -11,8 +11,10 @@ use uuid::Uuid;
 use crate::{AppState, auth::Claims};
 
 pub(crate) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/api/v1/admin/asset-categories/{id}/accounts", get(get_mapping).put(set_mapping))
+    Router::new().route(
+        "/api/v1/admin/asset-categories/{id}/accounts",
+        get(get_mapping).put(set_mapping),
+    )
 }
 
 #[derive(Debug, Deserialize)]
