@@ -6,7 +6,7 @@ use axum::{
     Extension, Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, post, put},
+    routing::{get, put},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -528,10 +528,11 @@ async fn replace_user_branches(
     Json(input): Json<ReplaceBranchesRequest>,
 ) -> Result<Json<Vec<BranchGrant>>, (StatusCode, Json<ApiError>)> {
     let actor = actor_id(&claims)?;
+    let expected_count = input.branch_ids.len();
     let mut branch_ids = input.branch_ids;
     branch_ids.sort_unstable();
     branch_ids.dedup();
-    if branch_ids.len() != input.branch_ids.len() {
+    if branch_ids.len() != expected_count {
         return Err(error(
             StatusCode::BAD_REQUEST,
             "duplicate_branch",
