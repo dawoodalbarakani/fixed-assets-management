@@ -41,6 +41,30 @@ paths:
                 $ref: "#/components/schemas/LoginResponse"
         "401":
           description: Invalid username or password
+  /admin/audit-events:
+    get:
+      operationId: listAuditEvents
+      summary: List immutable administrative audit events (administrator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: target_type
+          schema: { type: string, maxLength: 40 }
+        - in: query
+          name: target_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200": { description: Newest audit events first }
+        "400": { description: Invalid filter or pagination }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
   /admin/users:
     get:
       operationId: listUsers
