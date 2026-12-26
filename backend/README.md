@@ -69,7 +69,7 @@ Use the returned token as a bearer token on protected asset endpoints.
 
 PostgreSQL migrations run automatically at API startup. Migration `0003_user_branch_access.sql` creates explicit user-to-branch grants. Administrators bypass branch grants; every other role receives only assets whose branch appears in its grants. The repository applies the branch predicate inside SQL queries, and inaccessible asset IDs are returned as not found.
 
-Role enforcement currently covers asset registration (admin and asset_manager); all authenticated roles can read assets within their assigned branches. User-management endpoints, safe branch-grant administration, password reset/change, login rate limiting/lockout, and comprehensive authorization integration tests remain outstanding. The branch-scope and live-role changes have been committed, but the latest full CI run has not yet completed successfully; do not treat the new authorization code as verified until formatting, compilation, Clippy, and tests all pass. Do not expose this API to untrusted users until the remaining controls are implemented and deployment security is reviewed.
+Role enforcement covers asset registration (admin and asset_manager), administrator-only user and master-data administration, and branch-scoped reads and writes. User creation, role/status changes, password resets, branch grants, and self-service password changes are implemented with transactional audit records. Login rate limiting/lockout and comprehensive HTTP-level authorization integration tests remain outstanding. The latest backend CI run for commit `f4a1445` passed formatting, compilation, Clippy, and workspace tests; each subsequent change must be revalidated. Do not expose this API to untrusted users until the remaining controls are implemented and deployment security is reviewed.
 
 ## Accounting requirements
 
@@ -119,7 +119,7 @@ Authenticated reference-data routes:
 
 User creation, role/status changes, and branch-grant replacements write an audit event in the same database transaction. Passwords are stored as Argon2 hashes. Administrators have global branch visibility; all other roles require explicit branch grants. The current-role check runs against PostgreSQL on each authenticated request.
 
-These endpoints are an initial administration foundation. Password reset/change, login throttling, comprehensive integration tests, and a fully green backend CI run remain outstanding.
+These endpoints are an initial administration foundation. `PUT /api/v1/auth/password` allows an authenticated user to change their own password after verifying the current password; it increments `auth_version` and writes an audit event in the same transaction, invalidating all existing sessions. Login throttling and comprehensive HTTP-level authorization integration tests remain outstanding.
 
 
 The backend CI job provisions PostgreSQL 16 and runs an integration test that applies all versioned migrations, inserts representative user/branch/category/asset records, and verifies audit and lifecycle event immutability triggers.
