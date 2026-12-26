@@ -31,6 +31,8 @@ PostgreSQL is the reference production database. SQLite and MySQL are declared w
 - `POST /api/v1/auth/login` accepts `username` and `password`, returning a JWT bearer token valid for eight hours.
 - Passwords are stored as Argon2 password hashes, never plaintext.
 - `POST /api/v1/assets`, `GET /api/v1/assets`, and `GET /api/v1/assets/{id}` require `Authorization: Bearer <token>`.
+- Asset registration is restricted to `admin` and `asset_manager`; other authenticated roles receive HTTP 403.
+- Asset reads currently allow every authenticated role.
 - Liveness: `GET /health/live`.
 - Readiness: `GET /health/ready` (checks the database).
 - Versioned API health route: `GET /api/v1/health`.
@@ -61,9 +63,9 @@ Content-Type: application/json
 
 Use the returned token as a bearer token on protected asset endpoints.
 
-## Workspace layout and deployment status
+## Authorization and deployment status
 
-PostgreSQL migrations run automatically at API startup. SQLite and MySQL are not runtime-supported yet. Branch-level authorization and role-specific permission enforcement remain to be implemented; the current authentication middleware verifies identity but does not yet restrict operations by role or branch. Do not expose this API to untrusted users until those controls and rate limiting are complete.
+PostgreSQL migrations run automatically at API startup. SQLite and MySQL are not runtime-supported yet. Role enforcement is currently limited to asset registration (admin and asset_manager); authenticated users in all roles can read assets. Branch-level authorization, user-management endpoints, password reset/change, login rate limiting/lockout, and comprehensive authorization integration tests remain outstanding. JWT claims currently carry the role captured at login, so role changes do not revoke already-issued tokens before expiry. Do not expose this API to untrusted users until the remaining controls are implemented and deployment security is reviewed.
 
 ## Accounting requirements
 
