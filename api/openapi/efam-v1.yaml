@@ -581,6 +581,35 @@ paths:
         "403": { description: Admin or accountant role required, or branch access denied }
         "404": { description: Batch not found }
         "409": { description: Batch is not draft, an item was cancelled or changed, or a journal failed posting validation }
+  /depreciation/batches/{id}/cancel:
+    post:
+      operationId: cancelAssetDepreciationBatch
+      summary: Cancel every unposted journal in a depreciation batch atomically
+      description: Requires admin or accountant and current access to every represented branch. Only draft batches with all items still uncancelled and all journals in draft status may be cancelled. Voids journals without deleting them, marks every depreciation run cancelled, and records the reason and audit event in one transaction.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Batch cancelled; all draft journals retained with voided status }
+        "400": { description: Cancellation reason is invalid }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin or accountant role required, or branch access denied }
+        "404": { description: Batch not found }
+        "409": { description: Batch is not draft, or one or more items are no longer cancellable }
   /depreciation/batches/preview:
     post:
       operationId: previewAssetDepreciationBatch
