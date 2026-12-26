@@ -358,6 +358,39 @@ paths:
                   offset: { type: integer }
         "401":
           description: Missing or invalid bearer token
+  /assets/{id}/lifecycle:
+    post:
+      operationId: transitionAssetLifecycle
+      summary: Activate an asset or start/complete maintenance
+      description: Branch-scoped, optimistic-concurrency-protected transition. Disposal and write-off are intentionally excluded until their accounting postings are implemented.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, expected_version, effective_date, reason]
+              properties:
+                action:
+                  type: string
+                  enum: [activate, start_maintenance, complete_maintenance]
+                expected_version: { type: integer, minimum: 1 }
+                effective_date: { type: string, format: date }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Asset lifecycle transition applied and version incremented }
+        "400": { description: Invalid date or reason }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in the caller's branch scope }
+        "409": { description: Invalid transition or stale asset version }
   /assets/{id}:
     get:
       operationId: getAsset
