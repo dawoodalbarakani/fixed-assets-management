@@ -294,7 +294,7 @@ async fn transfer_asset(
         ));
     }
     asset
-        .validate_transfer(input.to_branch_id, &input.reason)
+        .validate_transfer(input.to_branch_id, input.effective_date, &input.reason)
         .map_err(|transfer_error| match transfer_error {
             AssetTransferError::SameBranch => error(
                 StatusCode::BAD_REQUEST,
@@ -305,6 +305,11 @@ async fn transfer_asset(
                 StatusCode::CONFLICT,
                 "terminal_asset",
                 "Disposed or written-off assets cannot be transferred",
+            ),
+            AssetTransferError::EffectiveDateBeforeAvailable => error(
+                StatusCode::BAD_REQUEST,
+                "invalid_effective_date",
+                "Transfer date cannot precede the available-for-use date",
             ),
             AssetTransferError::ReasonRequired => error(
                 StatusCode::BAD_REQUEST,
@@ -342,6 +347,11 @@ async fn transfer_asset(
                 StatusCode::CONFLICT,
                 "concurrency_conflict",
                 "The asset or destination branch changed; reload and retry",
+            ),
+            RegisterAssetError::InvalidEffectiveDate => error(
+                StatusCode::BAD_REQUEST,
+                "invalid_effective_date",
+                "Transfer date cannot precede the asset's latest recorded event",
             ),
             _ => {
                 tracing::error!(?transfer_error, "asset transfer persistence failed");
@@ -593,6 +603,11 @@ async fn transition_asset(
                 StatusCode::CONFLICT,
                 "concurrency_conflict",
                 "The asset changed; reload it and retry",
+            ),
+            RegisterAssetError::InvalidEffectiveDate => error(
+                StatusCode::BAD_REQUEST,
+                "invalid_effective_date",
+                "Lifecycle events must be dated on or after the previous event",
             ),
             RegisterAssetError::NotFound => error(
                 StatusCode::NOT_FOUND,
