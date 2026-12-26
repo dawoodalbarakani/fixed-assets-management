@@ -359,6 +359,20 @@ paths:
         "401":
           description: Missing or invalid bearer token
   /assets/{id}/lifecycle:
+    get:
+      operationId: getAssetLifecycleHistory
+      summary: Get lifecycle event history for an asset
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Chronological lifecycle history, newest first }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in the caller's branch scope }
     post:
       operationId: transitionAssetLifecycle
       summary: Activate an asset or start/complete maintenance
