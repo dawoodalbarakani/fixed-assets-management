@@ -4,7 +4,8 @@ use argon2::{
 };
 use axum::{
     extract::State,
-    http::{header::AUTHORIZATION, Request, StatusCode},
+    http::{header::AUTHORIZATION, StatusCode},
+    extract::Request,
     middleware::Next,
     response::Response,
     routing::post,
@@ -64,8 +65,8 @@ pub(crate) async fn bootstrap_admin(
     username: &str,
     password: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let username = normalize_username(username)?;
-    validate_password(password)?;
+    let username = normalize_username(username).map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidInput, message))?;
+    validate_password(password).map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidInput, message))?;
     let salt = SaltString::generate(&mut OsRng);
     let password_hash = Argon2::default()
         .hash_password(password.as_bytes(), &salt)?
@@ -188,4 +189,26 @@ fn auth_error(
     message: &'static str,
 ) -> (StatusCode, Json<AuthError>) {
     (status, Json(AuthError { code, message }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usernames_are_normalized() {
+        assert_eq!(normalize_username("  Admin.User  ").unwrap(), "admin.user");
+    }
+
+    #[test]
+    fn usernames_reject_spaces_and_short_values() {
+        assert!(normalize_username("ab").is_err());
+        assert!(normalize_username("bad name").is_err());
+    }
+
+    #[test]
+    fn passwords_require_twelve_characters() {
+        assert!(validate_password("short-pass").is_err());
+        assert!(validate_password("a-strong-password").is_ok());
+    }
 }
