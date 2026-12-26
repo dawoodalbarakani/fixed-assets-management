@@ -9,7 +9,7 @@ paths:
   /health:
     get:
       operationId: getApiHealth
-      summary: API process health
+      summary: API process liveness
       responses:
         "200":
           description: API process is alive
@@ -17,13 +17,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
-  /../health/live:
-    get:
-      deprecated: true
-      summary: Legacy placeholder; use /health/live at the server root
-      responses:
-        "200":
-          description: API process is alive
 components:
   schemas:
     HealthResponse:
