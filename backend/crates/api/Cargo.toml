@@ -9,6 +9,7 @@ publish.workspace = true
 axum.workspace = true
 efam-application = { path = "../application" }
 efam-infrastructure = { path = "../infrastructure" }
+serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
