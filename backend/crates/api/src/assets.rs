@@ -114,14 +114,14 @@ async fn register_asset(
         ));
     }
 
-    if let Some(branches) = allowed_branches(&state, &claims).await? {
-        if !branches.contains(&input.branch_id) {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "branch_access_denied",
-                "You are not assigned to the requested branch",
-            ));
-        }
+    if let Some(branches) = allowed_branches(&state, &claims).await?
+        && !branches.contains(&input.branch_id)
+    {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "branch_access_denied",
+            "You are not assigned to the requested branch",
+        ));
     }
 
     let use_case = RegisterAssetUseCase::new(state.assets.clone());
