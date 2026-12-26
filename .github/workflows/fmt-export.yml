@@ -1,0 +1,26 @@
+name: Temporary Rust formatter export
+on:
+  workflow_dispatch:
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format and export canonical files
+        working-directory: backend
+        run: |
+          cargo fmt --all
+          python3 - <<'PY'
+          import base64
+          from pathlib import Path
+          files = [
+              "crates/api/src/ledger.rs",
+              "crates/domain/src/ledger.rs",
+          ]
+          for name in files:
+              data = Path(name).read_bytes()
+              print("FMTFILE:" + name + ":" + base64.b64encode(data).decode())
+          PY
