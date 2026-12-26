@@ -13,6 +13,7 @@ use efam_domain::{
 use efam_infrastructure::asset_repository::{AssetLifecycleTransition, AssetTransferCommand};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -34,6 +35,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/v1/assets/{id}/depreciation-schedule",
             get(get_depreciation_schedule),
+        )
+        .route(
+            "/api/v1/depreciation/batches/preview",
+            post(preview_depreciation_batch),
         )
         .route(
             "/api/v1/assets/{id}/depreciation/{period_end}/draft",
@@ -726,6 +731,258 @@ async fn get_asset(
             ))
         }
     }
+}
+
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DepreciationBatchPreviewRequest {
+    period_end: NaiveDate,
+    asset_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+struct DepreciationBatchPreviewItem {
+    asset_id: Uuid,
+    asset_code: String,
+    asset_name: String,
+    depreciation_amount_yer: Decimal,
+}
+
+#[derive(Debug, Serialize)]
+struct DepreciationBatchPreviewResponse {
+    period_end: NaiveDate,
+    currency: &'static str,
+    item_count: usize,
+    total_depreciation_yer: Decimal,
+    items: Vec<DepreciationBatchPreviewItem>,
+}
+
+async fn preview_depreciation_batch(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Json(input): Json<DepreciationBatchPreviewRequest>,
+) -> Result<Json<DepreciationBatchPreviewResponse>, (StatusCode, Json<ApiError>)> {
+    if !matches!(claims.role.as_str(), "admin" | "accountant") {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "insufficient_permissions",
+            "Administrator or accountant role is required",
+        ));
+    }
+    if input.asset_ids.is_empty() || input.asset_ids.len() > 100 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_batch_size",
+            "A depreciation batch must contain between 1 and 100 assets",
+        ));
+    }
+    let unique_ids: HashSet<Uuid> = input.asset_ids.iter().copied().collect();
+    if unique_ids.len() != input.asset_ids.len() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "duplicate_asset_ids",
+            "Each asset may appear only once in a depreciation batch",
+        ));
+    }
+
+    let branches = allowed_branches(&state, &claims).await?;
+    let mut items = Vec::with_capacity(input.asset_ids.len());
+    let mut total = Decimal::ZERO;
+
+    for asset_id in input.asset_ids {
+        let asset = state
+            .assets
+            .find_by_id_scoped(asset_id, branches.as_deref())
+            .await
+            .map_err(|details| {
+                tracing::error!(?details, "batch depreciation asset lookup failed");
+                error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "persistence_error",
+                    "Batch assets could not be loaded",
+                )
+            })?
+            .ok_or_else(|| {
+                error(
+                    StatusCode::NOT_FOUND,
+                    "asset_not_found",
+                    "One or more assets are missing or outside the caller's branch scope",
+                )
+            })?;
+
+        if asset.transaction_currency != "YER" {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "functional_currency_conversion_required",
+                "Every asset in a batch must be YER-denominated until the approved FX workflow is available",
+            ));
+        }
+
+        let schedule = asset
+            .straight_line_schedule(asset.available_for_use_date, 4)
+            .map_err(|_| {
+                error(
+                    StatusCode::CONFLICT,
+                    "asset_not_depreciable",
+                    "Every asset in the batch must be active or under maintenance",
+                )
+            })?;
+        let period = schedule
+            .iter()
+            .find(|scheduled| scheduled.period_end == input.period_end)
+            .ok_or_else(|| {
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_depreciation_period",
+                    "The requested period end must exist in every asset's depreciation schedule",
+                )
+            })?;
+        if period.depreciation_amount <= Decimal::ZERO {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "no_depreciation_due",
+                "Every selected asset must have a positive depreciation amount for this period",
+            ));
+        }
+
+        let already_generated: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM asset_depreciation_runs
+                WHERE asset_id = $1 AND depreciation_period_end = $2
+                  AND cancelled_at IS NULL
+            )",
+        )
+        .bind(asset_id)
+        .bind(input.period_end)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(%e, "batch depreciation duplicate check failed");
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "database_error",
+                "Existing depreciation runs could not be checked",
+            )
+        })?;
+        if already_generated {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "depreciation_already_generated",
+                "An active depreciation run already exists for one or more selected assets",
+            ));
+        }
+
+        let prior_period_ends: Vec<NaiveDate> = schedule
+            .iter()
+            .filter(|scheduled| scheduled.period_number < period.period_number)
+            .map(|scheduled| scheduled.period_end)
+            .collect();
+        if !prior_period_ends.is_empty() {
+            let posted_prior_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)::BIGINT
+                 FROM asset_depreciation_runs r
+                 JOIN gl_journal_entries j ON j.id = r.journal_entry_id
+                 WHERE r.asset_id = $1
+                   AND r.depreciation_period_end = ANY($2)
+                   AND r.cancelled_at IS NULL
+                   AND j.status = 'posted'",
+            )
+            .bind(asset_id)
+            .bind(&prior_period_ends)
+            .fetch_one(&state.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(%e, "batch prior depreciation check failed");
+                error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "database_error",
+                    "Prior depreciation periods could not be checked",
+                )
+            })?;
+            if posted_prior_count != prior_period_ends.len() as i64 {
+                return Err(error(
+                    StatusCode::CONFLICT,
+                    "prior_depreciation_not_posted",
+                    "All earlier depreciation periods must be posted for every selected asset",
+                ));
+            }
+        }
+
+        let accounts_valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1
+                FROM asset_categories c
+                JOIN gl_accounts expense ON expense.id = c.depreciation_expense_account_id
+                JOIN gl_accounts accumulated ON accumulated.id = c.accumulated_depreciation_account_id
+                WHERE c.id = $1
+                  AND expense.is_active = TRUE
+                  AND expense.account_type = 'expense'
+                  AND accumulated.is_active = TRUE
+                  AND accumulated.account_type = 'asset'
+                  AND accumulated.is_contra = TRUE
+            )",
+        )
+        .bind(asset.category_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(%e, "batch depreciation mapping validation failed");
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "database_error",
+                "Depreciation account mappings could not be validated",
+            )
+        })?;
+        if !accounts_valid {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "account_mapping_invalid",
+                "Every selected asset must have active, correctly typed depreciation accounts",
+            ));
+        }
+
+        let fiscal_period_open: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM gl_fiscal_periods
+                WHERE status = 'open' AND $1 BETWEEN start_date AND end_date
+            )",
+        )
+        .bind(input.period_end)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(%e, "batch depreciation fiscal period check failed");
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "database_error",
+                "Fiscal period availability could not be checked",
+            )
+        })?;
+        if !fiscal_period_open {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "fiscal_period_unavailable",
+                "An open GL fiscal period must contain the requested depreciation date",
+            ));
+        }
+
+        total += period.depreciation_amount;
+        items.push(DepreciationBatchPreviewItem {
+            asset_id,
+            asset_code: asset.asset_code,
+            asset_name: asset.name,
+            depreciation_amount_yer: period.depreciation_amount,
+        });
+    }
+
+    Ok(Json(DepreciationBatchPreviewResponse {
+        period_end: input.period_end,
+        currency: "YER",
+        item_count: items.len(),
+        total_depreciation_yer: total,
+        items,
+    }))
 }
 
 #[derive(Debug, Serialize)]
