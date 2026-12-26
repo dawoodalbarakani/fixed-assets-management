@@ -57,8 +57,8 @@ paths:
               additionalProperties: false
               required: [current_password, new_password]
               properties:
-                current_password: { type: string, format: password }
-                new_password: { type: string, format: password, minLength: 12 }
+                current_password: { type: string, format: password, minLength: 1, maxLength: 1024 }
+                new_password: { type: string, format: password, minLength: 12, maxLength: 1024 }
       responses:
         "204": { description: Password changed; all existing sessions revoked }
         "400": { description: New password is too short or unchanged }
