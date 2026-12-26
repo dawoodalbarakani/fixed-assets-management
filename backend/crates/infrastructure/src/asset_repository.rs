@@ -5,6 +5,7 @@ use efam_domain::{Asset, AssetStatus};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct PgAssetRepository { pool: PgPool }
 
 impl PgAssetRepository {
