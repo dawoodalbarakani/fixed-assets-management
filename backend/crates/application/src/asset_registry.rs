@@ -8,6 +8,7 @@ pub enum RegisterAssetError {
     Validation(AssetValidationError),
     DuplicateCode,
     NotFound,
+    Conflict,
     Persistence(String),
 }
 
