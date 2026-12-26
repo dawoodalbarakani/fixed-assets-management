@@ -352,14 +352,14 @@ mod tests {
         let mut asset = Asset::register(valid_input()).unwrap();
         asset.status = AssetStatus::Active;
         let schedule = asset
-            .straight_line_schedule(
-                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
-                2,
-            )
+            .straight_line_schedule(NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(), 2)
             .unwrap();
         assert_eq!(schedule.len(), 48);
         assert_eq!(
-            schedule.iter().map(|period| period.depreciation_amount).sum::<Decimal>(),
+            schedule
+                .iter()
+                .map(|period| period.depreciation_amount)
+                .sum::<Decimal>(),
             Decimal::from_str("900.00").unwrap()
         );
         assert_eq!(
@@ -372,10 +372,7 @@ mod tests {
     fn depreciation_schedule_requires_active_asset_and_valid_start_date() {
         let asset = Asset::register(valid_input()).unwrap();
         assert_eq!(
-            asset.straight_line_schedule(
-                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
-                2,
-            ),
+            asset.straight_line_schedule(NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(), 2,),
             Err(DepreciationError::InvalidAssetStatus)
         );
     }
