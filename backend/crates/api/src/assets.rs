@@ -40,6 +40,8 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v1/depreciation/batches/preview",
             post(preview_depreciation_batch),
         )
+        .route("/api/v1/depreciation/batches", post(create_depreciation_batch))
+        .route("/api/v1/depreciation/batches/{id}/post", post(post_depreciation_batch))
         .route(
             "/api/v1/assets/{id}/depreciation/{period_end}/draft",
             post(create_depreciation_draft),
@@ -755,6 +757,394 @@ struct DepreciationBatchPreviewResponse {
     item_count: usize,
     total_depreciation_yer: Decimal,
     items: Vec<DepreciationBatchPreviewItem>,
+}
+
+#[derive(Debug, Serialize)]
+struct DepreciationBatchItemResponse {
+    asset_id: Uuid,
+    run_id: Uuid,
+    journal_entry_id: Uuid,
+    amount_yer: Decimal,
+}
+
+#[derive(Debug, Serialize)]
+struct DepreciationBatchResponse {
+    batch_id: Uuid,
+    period_end: NaiveDate,
+    currency: &'static str,
+    status: &'static str,
+    item_count: usize,
+    total_depreciation_yer: Decimal,
+    items: Vec<DepreciationBatchItemResponse>,
+}
+
+async fn create_depreciation_batch(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Json(input): Json<DepreciationBatchPreviewRequest>,
+) -> Result<(StatusCode, Json<DepreciationBatchResponse>), (StatusCode, Json<ApiError>)> {
+    if !matches!(claims.role.as_str(), "admin" | "accountant") {
+        return Err(error(StatusCode::FORBIDDEN, "insufficient_permissions",
+            "Administrator or accountant role is required"));
+    }
+    if input.asset_ids.is_empty() || input.asset_ids.len() > 100 {
+        return Err(error(StatusCode::BAD_REQUEST, "invalid_batch_size",
+            "A depreciation batch must contain between 1 and 100 assets"));
+    }
+    let unique_ids: HashSet<Uuid> = input.asset_ids.iter().copied().collect();
+    if unique_ids.len() != input.asset_ids.len() {
+        return Err(error(StatusCode::BAD_REQUEST, "duplicate_asset_ids",
+            "Each asset may appear only once in a depreciation batch"));
+    }
+    let actor = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(StatusCode::UNAUTHORIZED, "invalid_identity", "Invalid user identity")
+    })?;
+    let branches = allowed_branches(&state, &claims).await?;
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(%e, "depreciation batch transaction start failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Depreciation batch could not be created")
+    })?;
+
+    // Lock every selected asset in deterministic order. This serializes competing
+    // single-asset and batch runs and prevents a preview/create race.
+    let mut lock_ids = input.asset_ids.clone();
+    lock_ids.sort_unstable();
+    let locked_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM assets WHERE id = ANY($1) ORDER BY id FOR UPDATE"
+    )
+    .bind(&lock_ids)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(%e, "depreciation batch asset locking failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Batch assets could not be locked")
+    })?;
+    if locked_ids.len() != lock_ids.len() {
+        return Err(error(StatusCode::NOT_FOUND, "asset_not_found",
+            "One or more assets were not found"));
+    }
+
+    let mut prepared = Vec::with_capacity(input.asset_ids.len());
+    let mut total = Decimal::ZERO;
+    let mut fiscal_period_id: Option<Uuid> = None;
+
+    for asset_id in &input.asset_ids {
+        let asset = state.assets.find_by_id_scoped(*asset_id, branches.as_deref())
+            .await.map_err(|e| {
+                tracing::error!(?e, "locked batch asset reload failed");
+                error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+                    "Batch assets could not be reloaded")
+            })?.ok_or_else(|| error(StatusCode::NOT_FOUND, "asset_not_found",
+                "One or more assets are missing or outside the caller's branch scope"))?;
+
+        if asset.transaction_currency != "YER" {
+            return Err(error(StatusCode::CONFLICT, "functional_currency_conversion_required",
+                "Every asset in a batch must be YER-denominated until the approved FX workflow is available"));
+        }
+        let schedule = asset.straight_line_schedule(asset.available_for_use_date, 4)
+            .map_err(|_| error(StatusCode::CONFLICT, "asset_not_depreciable",
+                "Every asset in the batch must be active or under maintenance"))?;
+        let period = schedule.iter().find(|p| p.period_end == input.period_end)
+            .ok_or_else(|| error(StatusCode::BAD_REQUEST, "invalid_depreciation_period",
+                "The requested period end must exist in every asset's depreciation schedule"))?;
+        if period.depreciation_amount <= Decimal::ZERO {
+            return Err(error(StatusCode::CONFLICT, "no_depreciation_due",
+                "Every selected asset must have a positive depreciation amount"));
+        }
+
+        let duplicate: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM asset_depreciation_runs
+             WHERE asset_id = $1 AND depreciation_period_end = $2 AND cancelled_at IS NULL)"
+        ).bind(*asset_id).bind(input.period_end).fetch_one(&mut *tx).await
+        .map_err(|e| {
+            tracing::error!(%e, "batch duplicate run check failed");
+            error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+                "Existing depreciation runs could not be checked")
+        })?;
+        if duplicate {
+            return Err(error(StatusCode::CONFLICT, "depreciation_already_generated",
+                "An active depreciation run already exists for one or more selected assets"));
+        }
+
+        let prior_period_ends: Vec<NaiveDate> = schedule.iter()
+            .filter(|p| p.period_number < period.period_number)
+            .map(|p| p.period_end).collect();
+        if !prior_period_ends.is_empty() {
+            let posted_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)::BIGINT FROM asset_depreciation_runs r
+                 JOIN gl_journal_entries j ON j.id = r.journal_entry_id
+                 WHERE r.asset_id = $1 AND r.depreciation_period_end = ANY($2)
+                   AND r.cancelled_at IS NULL AND j.status = 'posted'"
+            ).bind(*asset_id).bind(&prior_period_ends).fetch_one(&mut *tx).await
+            .map_err(|e| {
+                tracing::error!(%e, "batch prior period check failed");
+                error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+                    "Prior depreciation periods could not be checked")
+            })?;
+            if posted_count != prior_period_ends.len() as i64 {
+                return Err(error(StatusCode::CONFLICT, "prior_depreciation_not_posted",
+                    "All earlier depreciation periods must be posted for every selected asset"));
+            }
+        }
+
+        // Lock the category mapping and both mapped accounts while using them.
+        let mapping = sqlx::query(
+            "SELECT c.depreciation_expense_account_id, c.accumulated_depreciation_account_id
+             FROM asset_categories c
+             JOIN gl_accounts expense ON expense.id = c.depreciation_expense_account_id
+             JOIN gl_accounts accumulated ON accumulated.id = c.accumulated_depreciation_account_id
+             WHERE c.id = $1 AND expense.is_active = TRUE
+               AND expense.account_type = 'expense'
+               AND accumulated.is_active = TRUE
+               AND accumulated.account_type = 'asset'
+               AND accumulated.is_contra = TRUE
+             FOR SHARE OF c, expense, accumulated"
+        ).bind(asset.category_id).fetch_optional(&mut *tx).await
+        .map_err(|e| {
+            tracing::error!(%e, "batch account mapping lookup failed");
+            error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+                "Depreciation account mappings could not be checked")
+        })?.ok_or_else(|| error(StatusCode::CONFLICT, "account_mapping_invalid",
+            "Every selected asset must have active, correctly typed depreciation accounts"))?;
+        let expense_account: Uuid = mapping.get("depreciation_expense_account_id");
+        let accumulated_account: Uuid = mapping.get("accumulated_depreciation_account_id");
+
+        let period_row = sqlx::query(
+            "SELECT id FROM gl_fiscal_periods
+             WHERE status = 'open' AND $1 BETWEEN start_date AND end_date
+             FOR UPDATE"
+        ).bind(input.period_end).fetch_optional(&mut *tx).await
+        .map_err(|e| {
+            tracing::error!(%e, "batch fiscal period lookup failed");
+            error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+                "Fiscal period could not be checked")
+        })?.ok_or_else(|| error(StatusCode::CONFLICT, "fiscal_period_unavailable",
+            "An open GL fiscal period must contain the requested depreciation date"))?;
+        let current_period_id: Uuid = period_row.get("id");
+        if fiscal_period_id.is_some_and(|existing| existing != current_period_id) {
+            return Err(error(StatusCode::CONFLICT, "fiscal_period_ambiguous",
+                "The depreciation date resolved to inconsistent fiscal periods"));
+        }
+        fiscal_period_id = Some(current_period_id);
+
+        total += period.depreciation_amount;
+        prepared.push((asset, period.depreciation_amount, expense_account, accumulated_account));
+    }
+
+    let batch_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO asset_depreciation_batches
+         (id, depreciation_period_end, item_count, total_depreciation_yer, created_by)
+         VALUES ($1,$2,$3,$4,$5)"
+    ).bind(batch_id).bind(input.period_end).bind(prepared.len() as i32)
+     .bind(total).bind(actor).execute(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation batch header insert failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Depreciation batch could not be recorded")
+    })?;
+
+    let mut items = Vec::with_capacity(prepared.len());
+    for (asset, amount, expense_account, accumulated_account) in prepared {
+        let run_id = Uuid::new_v4();
+        let journal_id = Uuid::new_v4();
+        let reference = format!("DEP-{}-{}", asset.asset_code, input.period_end.format("%Y%m%d"));
+        let description = format!("Batch straight-line depreciation: {} ({})",
+            asset.name, asset.asset_code);
+        sqlx::query(
+            "INSERT INTO gl_journal_entries
+             (id, reference, description, journal_date, fiscal_period_id, currency,
+              source_type, source_id, created_by)
+             VALUES ($1,$2,$3,$4,$5,'YER','asset_depreciation_batch',$6,$7)"
+        ).bind(journal_id).bind(&reference).bind(&description).bind(input.period_end)
+         .bind(fiscal_period_id.expect("fiscal period validated for each item"))
+         .bind(run_id).bind(actor).execute(&mut *tx).await.map_err(|e| {
+            tracing::error!(%e, "batch depreciation journal header insert failed");
+            error(StatusCode::SERVICE_UNAVAILABLE, "journal_creation_failed",
+                "A depreciation journal could not be created")
+         })?;
+
+        for (line_no, account_id, debit, credit, line_description) in [
+            (1_i32, expense_account, amount, Decimal::ZERO, "Depreciation expense"),
+            (2_i32, accumulated_account, Decimal::ZERO, amount, "Accumulated depreciation"),
+        ] {
+            sqlx::query(
+                "INSERT INTO gl_journal_lines
+                 (id, journal_entry_id, line_number, account_id, description, debit, credit,
+                  currency, transaction_debit, transaction_credit, exchange_rate)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,'YER',$6,$7,1)"
+            ).bind(Uuid::new_v4()).bind(journal_id).bind(line_no).bind(account_id)
+             .bind(line_description).bind(debit).bind(credit).execute(&mut *tx).await
+             .map_err(|e| {
+                tracing::error!(%e, "batch depreciation journal line insert failed");
+                error(StatusCode::SERVICE_UNAVAILABLE, "journal_creation_failed",
+                    "Depreciation journal lines could not be created")
+             })?;
+        }
+
+        sqlx::query(
+            "INSERT INTO asset_depreciation_runs
+             (id, asset_id, depreciation_period_end, depreciation_amount,
+              journal_entry_id, created_by, batch_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)"
+        ).bind(run_id).bind(asset.id).bind(input.period_end).bind(amount)
+         .bind(journal_id).bind(actor).bind(batch_id).execute(&mut *tx).await
+         .map_err(|e| {
+            if e.as_database_error().and_then(|db| db.code()).as_deref() == Some("23505") {
+                error(StatusCode::CONFLICT, "depreciation_already_generated",
+                    "An active depreciation run already exists for one or more selected assets")
+            } else {
+                tracing::error!(%e, "batch depreciation run insert failed");
+                error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+                    "Depreciation run could not be recorded")
+            }
+         })?;
+        items.push(DepreciationBatchItemResponse {
+            asset_id: asset.id, run_id, journal_entry_id: journal_id, amount_yer: amount,
+        });
+    }
+
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_user_id, action, target_type, target_id, details)
+         VALUES ($1,$2,'asset.depreciation.batch_created','asset_depreciation_batch',$3,$4)"
+    ).bind(Uuid::new_v4()).bind(actor).bind(batch_id)
+     .bind(serde_json::json!({"period_end":input.period_end,"item_count":items.len(),
+         "total_depreciation_yer":total,"journal_entry_ids":items.iter().map(|i| i.journal_entry_id).collect::<Vec<_>>()}))
+     .execute(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation batch audit insert failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "audit_failed",
+            "Depreciation batch audit could not be recorded")
+     })?;
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(%e, "depreciation batch commit failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Depreciation batch could not be committed")
+    })?;
+    Ok((StatusCode::CREATED, Json(DepreciationBatchResponse {
+        batch_id, period_end: input.period_end, currency: "YER", status: "draft",
+        item_count: items.len(), total_depreciation_yer: total, items,
+    })))
+}
+
+#[derive(Debug, Serialize)]
+struct DepreciationBatchPostResponse {
+    batch_id: Uuid,
+    status: &'static str,
+    item_count: usize,
+}
+
+async fn post_depreciation_batch(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(batch_id): Path<Uuid>,
+) -> Result<Json<DepreciationBatchPostResponse>, (StatusCode, Json<ApiError>)> {
+    if !matches!(claims.role.as_str(), "admin" | "accountant") {
+        return Err(error(StatusCode::FORBIDDEN, "insufficient_permissions",
+            "Administrator or accountant role is required"));
+    }
+    let actor = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(StatusCode::UNAUTHORIZED, "invalid_identity", "Invalid user identity")
+    })?;
+    let branches = allowed_branches(&state, &claims).await?;
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(%e, "depreciation batch posting transaction start failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Depreciation batch could not be posted")
+    })?;
+
+    let batch = sqlx::query(
+        "SELECT id, status, item_count FROM asset_depreciation_batches
+         WHERE id = $1 FOR UPDATE"
+    ).bind(batch_id).fetch_optional(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "depreciation batch lookup failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Depreciation batch could not be loaded")
+    })?.ok_or_else(|| error(StatusCode::NOT_FOUND, "batch_not_found",
+        "Depreciation batch was not found"))?;
+    let status: String = batch.get("status");
+    if status != "draft" {
+        return Err(error(StatusCode::CONFLICT, "batch_not_draft",
+            "Only draft depreciation batches can be posted"));
+    }
+    let expected_count: i32 = batch.get("item_count");
+
+    let branch_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT a.branch_id FROM asset_depreciation_runs r
+         JOIN assets a ON a.id = r.asset_id WHERE r.batch_id = $1"
+    ).bind(batch_id).fetch_all(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "batch branch scope lookup failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Batch branch access could not be checked")
+    })?;
+    if let Some(allowed) = branches.as_ref()
+        && branch_ids.iter().any(|branch_id| !allowed.contains(branch_id)) {
+        return Err(error(StatusCode::FORBIDDEN, "branch_access_denied",
+            "You no longer have access to every branch represented in this batch"));
+    }
+
+    let rows = sqlx::query(
+        "SELECT r.id AS run_id, r.journal_entry_id, r.cancelled_at, j.status AS journal_status
+         FROM asset_depreciation_runs r
+         JOIN gl_journal_entries j ON j.id = r.journal_entry_id
+         WHERE r.batch_id = $1
+         ORDER BY r.asset_id
+         FOR UPDATE OF r, j"
+    ).bind(batch_id).fetch_all(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "batch journal lock failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Batch journals could not be locked")
+    })?;
+    if rows.len() != expected_count as usize
+        || rows.iter().any(|row| {
+            row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cancelled_at").is_some()
+                || row.get::<String, _>("journal_status") != "draft"
+        }) {
+        return Err(error(StatusCode::CONFLICT, "batch_incomplete",
+            "Every batch item must still have an uncancelled draft journal before posting"));
+    }
+
+    for row in &rows {
+        let journal_id: Uuid = row.get("journal_entry_id");
+        sqlx::query("SELECT post_gl_journal_entry($1, $2)")
+            .bind(journal_id).bind(actor).execute(&mut *tx).await.map_err(|e| {
+                tracing::error!(%e, journal_id = %journal_id, "atomic batch journal posting failed");
+                error(StatusCode::CONFLICT, "batch_posting_validation_failed",
+                    "At least one journal failed validation; no batch journals were posted")
+            })?;
+    }
+
+    sqlx::query(
+        "UPDATE asset_depreciation_batches
+         SET status = 'posted', posted_by = $2, posted_at = NOW()
+         WHERE id = $1 AND status = 'draft'"
+    ).bind(batch_id).bind(actor).execute(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "batch status update failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Batch posting status could not be saved")
+    })?;
+
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_user_id, action, target_type, target_id, details)
+         VALUES ($1,$2,'asset.depreciation.batch_posted','asset_depreciation_batch',$3,$4)"
+    ).bind(Uuid::new_v4()).bind(actor).bind(batch_id)
+     .bind(serde_json::json!({"item_count":rows.len(),"journal_entry_ids":rows.iter()
+         .map(|row| row.get::<Uuid, _>("journal_entry_id")).collect::<Vec<_>>()}))
+     .execute(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "batch posting audit insert failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "audit_failed",
+            "Batch posting audit could not be recorded")
+     })?;
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(%e, "batch posting commit failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error",
+            "Depreciation batch could not be committed")
+    })?;
+    Ok(Json(DepreciationBatchPostResponse {
+        batch_id, status: "posted", item_count: rows.len(),
+    }))
 }
 
 async fn preview_depreciation_batch(
