@@ -6,8 +6,12 @@ use axum::{
 };
 use chrono::NaiveDate;
 use efam_application::asset_registry::{RegisterAssetError, RegisterAssetUseCase};
-use efam_domain::{Asset, AssetLifecycleAction, AssetTransitionError, RegisterAsset};
-use efam_infrastructure::asset_repository::AssetLifecycleTransition;
+use efam_domain::{
+    Asset, AssetLifecycleAction, AssetTransferError, AssetTransitionError, RegisterAsset,
+};
+use efam_infrastructure::asset_repository::{
+    AssetLifecycleTransition, AssetTransferCommand,
+};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -162,6 +166,197 @@ async fn register_asset(
             ))
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssetTransferRequest {
+    to_branch_id: Uuid,
+    expected_version: i64,
+    effective_date: NaiveDate,
+    reason: String,
+}
+
+async fn transfer_asset(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<AssetTransferRequest>,
+) -> Result<Json<Asset>, (StatusCode, Json<ApiError>)> {
+    if !can_register_assets(&claims.role) {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "insufficient_permissions",
+            "Your role is not allowed to transfer assets",
+        ));
+    }
+    let branches = allowed_branches(&state, &claims).await?;
+    if let Some(allowed) = branches.as_ref()
+        && !allowed.contains(&input.to_branch_id)
+    {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "branch_access_denied",
+            "You are not assigned to the destination branch",
+        ));
+    }
+    let asset = state
+        .assets
+        .find_by_id_scoped(id, branches.as_deref())
+        .await
+        .map_err(|details| {
+            tracing::error!(?details, "asset transfer lookup failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Asset could not be loaded",
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "asset_not_found",
+                "The requested asset was not found",
+            )
+        })?;
+    if asset.version != input.expected_version {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "concurrency_conflict",
+            "The asset changed; reload it and retry",
+        ));
+    }
+    asset
+        .validate_transfer(input.to_branch_id, &input.reason)
+        .map_err(|transfer_error| match transfer_error {
+            AssetTransferError::SameBranch => error(
+                StatusCode::BAD_REQUEST,
+                "same_branch",
+                "Destination branch must differ from the current branch",
+            ),
+            AssetTransferError::TerminalStatus => error(
+                StatusCode::CONFLICT,
+                "terminal_asset",
+                "Disposed or written-off assets cannot be transferred",
+            ),
+            AssetTransferError::ReasonRequired => error(
+                StatusCode::BAD_REQUEST,
+                "reason_required",
+                "A reason is required for every transfer",
+            ),
+            AssetTransferError::ReasonTooLong => error(
+                StatusCode::BAD_REQUEST,
+                "reason_too_long",
+                "Reason must not exceed 500 characters",
+            ),
+        })?;
+    let actor_user_id = Uuid::parse_str(&claims.sub).map_err(|_| {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_identity",
+            "Invalid user identity",
+        )
+    })?;
+    let updated = state
+        .assets
+        .transfer_branch_scoped(AssetTransferCommand {
+            asset_id: id,
+            expected_version: input.expected_version,
+            from_branch_id: asset.branch_id,
+            to_branch_id: input.to_branch_id,
+            effective_date: input.effective_date,
+            reason: input.reason,
+            actor_user_id,
+            allowed_branches: branches,
+        })
+        .await
+        .map_err(|transfer_error| match transfer_error {
+            RegisterAssetError::Conflict => error(
+                StatusCode::CONFLICT,
+                "concurrency_conflict",
+                "The asset or destination branch changed; reload and retry",
+            ),
+            _ => {
+                tracing::error!(?transfer_error, "asset transfer persistence failed");
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "persistence_error",
+                    "Asset transfer could not be saved",
+                )
+            }
+        })?;
+    Ok(Json(updated))
+}
+
+#[derive(Serialize)]
+struct AssetTransferEventResponse {
+    id: Uuid,
+    actor_user_id: Uuid,
+    from_branch_id: Uuid,
+    to_branch_id: Uuid,
+    effective_date: NaiveDate,
+    reason: String,
+    asset_version: i64,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn get_asset_transfer_history(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<AssetTransferEventResponse>>, (StatusCode, Json<ApiError>)> {
+    let branches = allowed_branches(&state, &claims).await?;
+    let asset = state
+        .assets
+        .find_by_id_scoped(id, branches.as_deref())
+        .await
+        .map_err(|details| {
+            tracing::error!(?details, "asset transfer history access check failed");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "persistence_error",
+                "Asset transfer history could not be loaded",
+            )
+        })?;
+    if asset.is_none() {
+        return Err(error(
+            StatusCode::NOT_FOUND,
+            "asset_not_found",
+            "The requested asset was not found",
+        ));
+    }
+    let rows = sqlx::query(
+        "SELECT id, actor_user_id, from_branch_id, to_branch_id, effective_date,
+                reason, asset_version, created_at
+         FROM asset_transfer_events
+         WHERE asset_id = $1
+         ORDER BY effective_date DESC, created_at DESC, id DESC",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|details| {
+        tracing::error!(?details, "asset transfer history query failed");
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "persistence_error",
+            "Asset transfer history could not be loaded",
+        )
+    })?;
+    let events = rows
+        .into_iter()
+        .map(|row| AssetTransferEventResponse {
+            id: row.get("id"),
+            actor_user_id: row.get("actor_user_id"),
+            from_branch_id: row.get("from_branch_id"),
+            to_branch_id: row.get("to_branch_id"),
+            effective_date: row.get("effective_date"),
+            reason: row.get("reason"),
+            asset_version: row.get("asset_version"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+    Ok(Json(events))
 }
 
 #[derive(Serialize)]
