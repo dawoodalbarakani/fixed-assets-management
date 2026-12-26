@@ -2,3 +2,5 @@
 //!
 //! Keep SQL dialect-specific behavior here. PostgreSQL is the reference
 //! production dialect; SQLite and MySQL require independent integration tests.
+
+pub mod database;
