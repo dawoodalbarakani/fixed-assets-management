@@ -86,13 +86,11 @@ impl Asset {
         if reason.len() > 500 {
             return Err(AssetTransitionError::ReasonTooLong);
         }
+        if effective_date < self.available_for_use_date {
+            return Err(AssetTransitionError::EffectiveDateBeforeAvailable);
+        }
         match (self.status, action) {
-            (AssetStatus::Draft, AssetLifecycleAction::Activate) => {
-                if effective_date < self.available_for_use_date {
-                    return Err(AssetTransitionError::EffectiveDateBeforeAvailable);
-                }
-                Ok(AssetStatus::Active)
-            }
+            (AssetStatus::Draft, AssetLifecycleAction::Activate) => Ok(AssetStatus::Active),
             (AssetStatus::Active, AssetLifecycleAction::StartMaintenance) => {
                 Ok(AssetStatus::UnderMaintenance)
             }
