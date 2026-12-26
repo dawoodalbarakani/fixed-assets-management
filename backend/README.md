@@ -69,7 +69,7 @@ Use the returned token as a bearer token on protected asset endpoints.
 
 PostgreSQL migrations run automatically at API startup. Migration `0003_user_branch_access.sql` creates explicit user-to-branch grants. Administrators bypass branch grants; every other role receives only assets whose branch appears in its grants. The repository applies the branch predicate inside SQL queries, and inaccessible asset IDs are returned as not found.
 
-Role enforcement currently covers asset registration (admin and asset_manager); all authenticated roles can read assets within their assigned branches. User-management endpoints, safe branch-grant administration, password reset/change, login rate limiting/lockout, and comprehensive authorization integration tests remain outstanding. Do not expose this API to untrusted users until the remaining controls are implemented and deployment security is reviewed.
+Role enforcement currently covers asset registration (admin and asset_manager); all authenticated roles can read assets within their assigned branches. User-management endpoints, safe branch-grant administration, password reset/change, login rate limiting/lockout, and comprehensive authorization integration tests remain outstanding. The branch-scope and live-role changes have been committed, but the latest full CI run has not yet completed successfully; do not treat the new authorization code as verified until formatting, compilation, Clippy, and tests all pass. Do not expose this API to untrusted users until the remaining controls are implemented and deployment security is reviewed.
 
 ## Accounting requirements
 
