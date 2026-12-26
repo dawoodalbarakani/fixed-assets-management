@@ -1,0 +1,35 @@
+openapi: 3.1.0
+info:
+  title: EFAM API
+  version: 1.0.0
+  description: Enterprise Fixed Asset Management API
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: getApiHealth
+      summary: API process health
+      responses:
+        "200":
+          description: API process is alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /../health/live:
+    get:
+      deprecated: true
+      summary: Legacy placeholder; use /health/live at the server root
+      responses:
+        "200":
+          description: API process is alive
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready]
