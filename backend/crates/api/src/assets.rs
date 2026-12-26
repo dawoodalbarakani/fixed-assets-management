@@ -724,21 +724,6 @@ async fn get_asset(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::can_register_assets;
-
-    #[test]
-    fn only_admin_and_asset_manager_can_register_assets() {
-        assert!(can_register_assets("admin"));
-        assert!(can_register_assets("asset_manager"));
-        assert!(!can_register_assets("accountant"));
-        assert!(!can_register_assets("auditor"));
-        assert!(!can_register_assets("viewer"));
-        assert!(!can_register_assets("unknown"));
-    }
-}
-
 #[derive(Debug, Serialize)]
 struct DepreciationDraftResponse {
     run_id: Uuid,
@@ -1101,4 +1086,19 @@ async fn create_depreciation_draft(
             journal_status: "draft",
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_register_assets;
+
+    #[test]
+    fn only_admin_and_asset_manager_can_register_assets() {
+        assert!(can_register_assets("admin"));
+        assert!(can_register_assets("asset_manager"));
+        assert!(!can_register_assets("accountant"));
+        assert!(!can_register_assets("auditor"));
+        assert!(!can_register_assets("viewer"));
+        assert!(!can_register_assets("unknown"));
+    }
 }
