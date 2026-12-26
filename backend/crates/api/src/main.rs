@@ -1,5 +1,6 @@
 mod admin;
 mod assets;
+mod asset_accounting;
 mod auth;
 mod config;
 mod ledger;
@@ -81,6 +82,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.clone(),
             auth::require_auth,
         ));
+    let protected_asset_accounting = asset_accounting::router()
+        .route_layer(middleware::from_fn(admin::require_admin))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
     let protected_ledger = ledger::router().route_layer(middleware::from_fn_with_state(
         state.clone(),
         auth::require_auth,
@@ -91,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/health", get(live))
         .merge(auth::router())
         .merge(protected_admin)
+        .merge(protected_asset_accounting)
         .merge(protected_ledger)
         .merge(protected_master_data)
         .merge(protected_master_data_admin)
