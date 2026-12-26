@@ -6,11 +6,14 @@ license.workspace = true
 publish = false
 
 [dependencies]
+argon2.workspace = true
 axum.workspace = true
 chrono.workspace = true
 efam-application = { path = "../application" }
 efam-domain = { path = "../domain" }
 efam-infrastructure = { path = "../infrastructure" }
+jsonwebtoken.workspace = true
+password-hash.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
