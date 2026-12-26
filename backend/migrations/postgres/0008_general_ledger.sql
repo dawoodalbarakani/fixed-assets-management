@@ -92,7 +92,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$$;
 
 CREATE TRIGGER trg_gl_journal_entry_guard
 BEFORE UPDATE OR DELETE ON gl_journal_entries
@@ -117,7 +117,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$$;
 
 CREATE TRIGGER trg_gl_journal_line_guard
 BEFORE INSERT OR UPDATE OR DELETE ON gl_journal_lines
