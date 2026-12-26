@@ -44,6 +44,7 @@ pub struct DepreciationPeriod {
 pub enum AssetTransferError {
     SameBranch,
     TerminalStatus,
+    EffectiveDateBeforeAvailable,
     ReasonRequired,
     ReasonTooLong,
 }
@@ -162,8 +163,12 @@ impl Asset {
     pub fn validate_transfer(
         &self,
         destination_branch_id: Uuid,
+        effective_date: NaiveDate,
         reason: &str,
     ) -> Result<(), AssetTransferError> {
+        if effective_date < self.available_for_use_date {
+            return Err(AssetTransferError::EffectiveDateBeforeAvailable);
+        }
         if destination_branch_id == self.branch_id {
             return Err(AssetTransferError::SameBranch);
         }
@@ -381,16 +386,28 @@ mod tests {
     fn validates_asset_transfer_rules() {
         let asset = Asset::register(valid_input()).unwrap();
         assert_eq!(
-            asset.validate_transfer(Uuid::nil(), "Move to another site"),
+            asset.validate_transfer(
+                Uuid::nil(),
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                "Move to another site",
+            ),
             Err(AssetTransferError::SameBranch)
         );
         assert_eq!(
-            asset.validate_transfer(Uuid::new_v4(), "  "),
+            asset.validate_transfer(
+                Uuid::new_v4(),
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                "  ",
+            ),
             Err(AssetTransferError::ReasonRequired)
         );
         let destination = Uuid::new_v4();
         assert_eq!(
-            asset.validate_transfer(destination, "Move to another site"),
+            asset.validate_transfer(
+                destination,
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                "Move to another site",
+            ),
             Ok(())
         );
     }
@@ -400,7 +417,11 @@ mod tests {
         let mut asset = Asset::register(valid_input()).unwrap();
         asset.status = AssetStatus::Disposed;
         assert_eq!(
-            asset.validate_transfer(Uuid::new_v4(), "Disposal completed"),
+            asset.validate_transfer(
+                Uuid::new_v4(),
+                NaiveDate::from_ymd_opt(2026, 1, 3).unwrap(),
+                "Disposal completed",
+            ),
             Err(AssetTransferError::TerminalStatus)
         );
     }
