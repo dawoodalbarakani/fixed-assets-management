@@ -358,6 +358,31 @@ paths:
                   offset: { type: integer }
         "401":
           description: Missing or invalid bearer token
+  /assets/{id}/depreciation-schedule:
+    get:
+      operationId: previewStraightLineDepreciation
+      summary: Preview a financial straight-line depreciation schedule
+      description: Non-posting preview only. The caller supplies the depreciation start date and rounding scale; no tax depreciation or general-ledger posting is performed.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: start_date
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: rounding_scale
+          schema: { type: integer, minimum: 0, maximum: 4, default: 2 }
+      responses:
+        "200": { description: Monthly anniversary schedule with accumulated depreciation and net book value }
+        "400": { description: Invalid start date or rounding scale }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in caller branch scope }
+        "409": { description: Asset status does not permit depreciation }
   /assets/{id}/transfer:
     post:
       operationId: transferAsset
