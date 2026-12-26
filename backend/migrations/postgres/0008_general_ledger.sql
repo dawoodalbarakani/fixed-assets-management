@@ -87,9 +87,12 @@ BEGIN
     IF TG_OP = 'DELETE' AND OLD.status <> 'draft' THEN
         RAISE EXCEPTION 'only draft journal entries may be deleted';
     END IF;
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
 END;
-$$;
+$;
 
 CREATE TRIGGER trg_gl_journal_entry_guard
 BEFORE UPDATE OR DELETE ON gl_journal_entries
@@ -109,9 +112,12 @@ BEGIN
     IF TG_OP = 'UPDATE' AND OLD.journal_entry_id <> NEW.journal_entry_id THEN
         RAISE EXCEPTION 'journal lines cannot be moved between entries';
     END IF;
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
 END;
-$$;
+$;
 
 CREATE TRIGGER trg_gl_journal_line_guard
 BEFORE INSERT OR UPDATE OR DELETE ON gl_journal_lines
@@ -155,6 +161,19 @@ BEGIN
         WHERE l.journal_entry_id = p_entry_id AND a.is_active = FALSE
     ) THEN
         RAISE EXCEPTION 'inactive accounts cannot be posted';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM gl_journal_lines l
+        WHERE l.journal_entry_id = p_entry_id
+          AND (
+              l.debit <> ROUND(l.transaction_debit * l.exchange_rate, 4)
+              OR l.credit <> ROUND(l.transaction_credit * l.exchange_rate, 4)
+          )
+    ) THEN
+        RAISE EXCEPTION 'functional amounts do not reconcile to transaction amounts and exchange rates';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM users WHERE id = p_actor_id AND is_active = TRUE) THEN
+        RAISE EXCEPTION 'active posting user is required';
     END IF;
     UPDATE gl_journal_entries
        SET status = 'posted', posted_by = p_actor_id, posted_at = NOW()
