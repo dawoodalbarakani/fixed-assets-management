@@ -100,6 +100,10 @@ All routes below require a valid bearer token and the current `admin` role:
 - `GET /api/v1/admin/users/{id}/branches`: read the user's branch grants.
 - `PUT /api/v1/admin/users/{id}/branches`: atomically replace the user's complete set of active-branch grants. Send `{"branch_ids":[]}` to revoke all grants.
 
+Asset lifecycle:
+- `POST /api/v1/assets/{id}/lifecycle` supports `activate`, `start_maintenance`, and `complete_maintenance`. Each transition requires the expected asset version, effective date and reason; the database update and append-only lifecycle event are committed atomically. A stale version returns HTTP 409.
+- Disposal and write-off are deliberately not exposed yet: they must be integrated with the accounting journal and gain/loss calculations before they can safely become terminal states.
+
 Authenticated reference-data routes:
 - `GET /api/v1/branches`: list active branches visible to the caller; non-admin users only see explicitly granted branches.
 - `GET /api/v1/asset-categories`: list active asset categories.
