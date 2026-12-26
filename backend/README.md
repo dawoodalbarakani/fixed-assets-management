@@ -123,3 +123,23 @@ These endpoints are an initial administration foundation. Password reset/change,
 
 
 The backend CI job provisions PostgreSQL 16 and runs an integration test that applies all versioned migrations, inserts representative user/branch/category/asset records, and verifies audit and lifecycle event immutability triggers.
+
+## General ledger foundation
+
+The general-ledger foundation is available in migration `0008_general_ledger.sql`:
+
+- Chart of accounts with account types, parent accounts, control-account flag and active status.
+- Non-overlapping fiscal periods with explicit open/closed state.
+- Draft journal headers and multi-currency debit/credit lines, with functional-currency totals.
+- Database-side posting validation: journal date must fall within an open fiscal period, at least two lines are required, debits must equal credits, and inactive accounts cannot be posted.
+- Posted journal headers and lines are protected against mutation. Corrections are represented by a separate reversal journal in the next accounting workflow phase.
+
+Initial API routes:
+- `GET /api/v1/gl/accounts`
+- `POST /api/v1/admin/gl/accounts` (admin)
+- `GET /api/v1/gl/fiscal-periods`
+- `POST /api/v1/admin/gl/fiscal-periods` (admin)
+- `POST /api/v1/gl/journals` (admin/accountant; creates a balanced draft)
+- `POST /api/v1/gl/journals/{id}/post` (admin/accountant)
+
+This is the accounting foundation, not yet the complete fixed-asset posting integration. The asset acquisition, depreciation, disposal and write-off posting rules, reversal workflow, account mapping configuration, and financial reports remain subsequent phases. Fiscal periods are created explicitly; the system does not silently assume an accounting calendar.
