@@ -11,6 +11,7 @@ The backend is a Rust Cargo workspace implementing the EFAM modular monolith.
 - Serde for serialization
 - tracing for structured diagnostics
 - rust_decimal for exact decimal arithmetic
+- Argon2 for password hashing and JSON Web Tokens for bearer authentication
 
 PostgreSQL is the reference production database. SQLite and MySQL are declared workspace targets only; they are not runtime-supported until their adapters, dialect migrations, and integration tests are implemented.
 
@@ -25,16 +26,44 @@ PostgreSQL is the reference production database. SQLite and MySQL are declared w
 
 `api` and `infrastructure` depend inward on `application` and `domain`. Domain rules must not depend on Axum, SQLx, or MCP. Application services define ports; infrastructure implements them. The Go MCP server is a separate transport adapter and must call authenticated backend capabilities rather than reimplementing business rules.
 
-## Current foundation
+## Authentication and API
 
-- Environment configuration via `EFAM_BIND_ADDR`, `EFAM_DATABASE_URL`, and `EFAM_DATABASE_MAX_CONNECTIONS`.
-- PostgreSQL connection pool with a bounded connection-acquisition timeout.
+- `POST /api/v1/auth/login` accepts `username` and `password`, returning a JWT bearer token valid for eight hours.
+- Passwords are stored as Argon2 password hashes, never plaintext.
+- `POST /api/v1/assets`, `GET /api/v1/assets`, and `GET /api/v1/assets/{id}` require `Authorization: Bearer <token>`.
 - Liveness: `GET /health/live`.
 - Readiness: `GET /health/ready` (checks the database).
 - Versioned API health route: `GET /api/v1/health`.
-- Graceful shutdown on Ctrl+C and SIGTERM.
 
-Copy the repository's `.env.example` to `.env` and set a valid local PostgreSQL connection URL. Do not commit real credentials.
+### Required environment variables
+
+Copy `.env.example` to `.env` and configure:
+
+- `EFAM_DATABASE_URL` — PostgreSQL connection URL.
+- `EFAM_JWT_SECRET` — unique random secret with at least 32 bytes.
+- `EFAM_BOOTSTRAP_USERNAME` — initial administrator username (3–64 ASCII letters, digits, dot, underscore or hyphen).
+- `EFAM_BOOTSTRAP_PASSWORD` — initial administrator password (at least 12 characters).
+- `EFAM_BIND_ADDR` and `EFAM_DATABASE_MAX_CONNECTIONS` are optional runtime settings with defaults.
+
+The initial administrator is inserted only when the normalized username does not already exist. Changing the bootstrap password environment variable does not reset an existing account's password. Provision credentials through a secret manager; never commit real values or share them in source control. JWT and password login must be served over TLS in deployed environments.
+
+Example login request:
+
+```http
+POST /api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "admin",
+  "password": "your-strong-password"
+}
+```
+
+Use the returned token as a bearer token on protected asset endpoints.
+
+## Workspace layout and deployment status
+
+PostgreSQL migrations run automatically at API startup. SQLite and MySQL are not runtime-supported yet. Branch-level authorization and role-specific permission enforcement remain to be implemented; the current authentication middleware verifies identity but does not yet restrict operations by role or branch. Do not expose this API to untrusted users until those controls and rate limiting are complete.
 
 ## Accounting requirements
 
@@ -51,4 +80,4 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The repository CI workflow runs these commands. The scaffold has not yet been executed in this environment; a green CI run is required before treating the foundation as verified.
+The repository CI workflow runs these commands. A green CI run is required before treating the foundation as verified.
