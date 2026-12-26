@@ -9,3 +9,4 @@ publish.workspace = true
 async-trait.workspace = true
 efam-domain = { path = "../domain" }
 serde.workspace = true
+uuid.workspace = true
