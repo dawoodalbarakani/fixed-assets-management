@@ -302,6 +302,134 @@ paths:
       responses:
         "200": { description: Active asset categories }
         "401": { description: Missing or invalid bearer token }
+  /gl/accounts:
+    get:
+      operationId: listGeneralLedgerAccounts
+      summary: List chart-of-account entries
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Accounts ordered by account code }
+        "401": { description: Missing or invalid bearer token }
+  /admin/gl/accounts:
+    post:
+      operationId: createGeneralLedgerAccount
+      summary: Create a chart-of-account entry (administrator only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, name, account_type]
+              properties:
+                code: { type: string, minLength: 1, maxLength: 30 }
+                name: { type: string, minLength: 1, maxLength: 160 }
+                account_type: { type: string, enum: [asset, liability, equity, revenue, expense] }
+                parent_account_id: { type: [string, "null"], format: uuid }
+                is_control_account: { type: boolean, default: false }
+      responses:
+        "201": { description: Account created }
+        "400": { description: Invalid account or parent reference }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "409": { description: Duplicate account code }
+  /gl/fiscal-periods:
+    get:
+      operationId: listFiscalPeriods
+      summary: List fiscal periods
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Fiscal periods ordered by start date }
+        "401": { description: Missing or invalid bearer token }
+  /admin/gl/fiscal-periods:
+    post:
+      operationId: createFiscalPeriod
+      summary: Create a non-overlapping fiscal period (administrator only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, name, start_date, end_date]
+              properties:
+                code: { type: string, minLength: 1, maxLength: 20 }
+                name: { type: string, minLength: 1, maxLength: 100 }
+                start_date: { type: string, format: date }
+                end_date: { type: string, format: date }
+      responses:
+        "201": { description: Open fiscal period created }
+        "400": { description: Invalid date range }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator role required }
+        "409": { description: Duplicate code or overlapping period }
+  /gl/journals:
+    post:
+      operationId: createGeneralLedgerJournal
+      summary: Create a balanced draft journal (administrator or accountant)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reference, description, journal_date, fiscal_period_id, currency, lines]
+              properties:
+                reference: { type: string, minLength: 1, maxLength: 80 }
+                description: { type: string, minLength: 1, maxLength: 500 }
+                journal_date: { type: string, format: date }
+                fiscal_period_id: { type: string, format: uuid }
+                currency: { type: string, pattern: "^[A-Z]{3}$" }
+                lines:
+                  type: array
+                  minItems: 2
+                  maxItems: 500
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [account_id, debit, credit, currency, transaction_debit, transaction_credit, exchange_rate]
+                    properties:
+                      account_id: { type: string, format: uuid }
+                      description: { type: [string, "null"], maxLength: 250 }
+                      debit: { type: number, minimum: 0 }
+                      credit: { type: number, minimum: 0 }
+                      currency: { type: string, pattern: "^[A-Z]{3}$" }
+                      transaction_debit: { type: number, minimum: 0 }
+                      transaction_credit: { type: number, minimum: 0 }
+                      exchange_rate: { type: number, exclusiveMinimum: 0 }
+      responses:
+        "201": { description: Balanced draft journal created }
+        "400": { description: Invalid journal or line }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator or accountant role required }
+        "409": { description: Fiscal period is not open }
+  /gl/journals/{id}/post:
+    post:
+      operationId: postGeneralLedgerJournal
+      summary: Validate and post a draft journal (administrator or accountant)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204": { description: Journal posted and made immutable }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Administrator or accountant role required }
+        "409": { description: Journal is unbalanced, period closed, account inactive, or journal already posted }
   /assets:
     post:
       operationId: registerAsset
