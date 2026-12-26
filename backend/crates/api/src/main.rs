@@ -1,5 +1,6 @@
 mod admin;
 mod assets;
+mod master_data;
 mod auth;
 mod config;
 
@@ -63,6 +64,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.clone(),
         auth::require_auth,
     ));
+    let protected_master_data = master_data::router().route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        auth::require_auth,
+    ));
     let protected_admin = admin::router()
         .route_layer(middleware::from_fn(admin::require_admin))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
@@ -72,6 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/health", get(live))
         .merge(auth::router())
         .merge(protected_admin)
+        .merge(protected_master_data)
         .merge(protected_assets)
         .with_state(state);
 
