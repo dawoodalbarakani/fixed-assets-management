@@ -7,6 +7,7 @@ use axum::{
 use chrono::NaiveDate;
 use efam_application::asset_registry::{RegisterAssetError, RegisterAssetUseCase};
 use efam_domain::{Asset, AssetLifecycleAction, AssetTransitionError, RegisterAsset};
+use efam_infrastructure::asset_repository::AssetLifecycleTransition;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -314,16 +315,16 @@ async fn transition_asset(
     })?;
     let updated = state
         .assets
-        .transition_status_scoped(
+        .transition_status_scoped(AssetLifecycleTransition {
             id,
-            input.expected_version,
-            asset.status,
+            expected_version: input.expected_version,
+            expected_status: asset.status,
             next_status,
-            input.effective_date,
-            &input.reason,
+            effective_date: input.effective_date,
+            reason: input.reason,
             actor_user_id,
-            branches,
-        )
+            allowed_branches: branches,
+        })
         .await
         .map_err(|transition_error| match transition_error {
             RegisterAssetError::Conflict => error(
