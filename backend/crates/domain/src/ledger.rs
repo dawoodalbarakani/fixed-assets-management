@@ -96,8 +96,7 @@ impl JournalDraft {
             if (line.debit == Decimal::ZERO) == (line.credit == Decimal::ZERO) {
                 return Err(JournalValidationError::ZeroLine);
             }
-            if (line.transaction_debit > Decimal::ZERO)
-                == (line.transaction_credit > Decimal::ZERO)
+            if (line.transaction_debit > Decimal::ZERO) == (line.transaction_credit > Decimal::ZERO)
             {
                 return Err(JournalValidationError::ZeroLine);
             }
