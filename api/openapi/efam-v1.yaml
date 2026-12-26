@@ -358,6 +358,53 @@ paths:
                   offset: { type: integer }
         "401":
           description: Missing or invalid bearer token
+  /assets/{id}/transfer:
+    post:
+      operationId: transferAsset
+      summary: Transfer an asset to another authorized active branch
+      description: Requires admin or asset_manager, access to both branches, a reason and the current asset version. Transfer and history event commit atomically.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to_branch_id, expected_version, effective_date, reason]
+              properties:
+                to_branch_id: { type: string, format: uuid }
+                expected_version: { type: integer, minimum: 1 }
+                effective_date: { type: string, format: date }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Asset branch updated and transfer history recorded }
+        "400": { description: Same branch or invalid reason }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Insufficient role or destination branch access }
+        "404": { description: Asset not found in source branch scope }
+        "409": { description: Stale version or terminal asset }
+  /assets/{id}/transfers:
+    get:
+      operationId: getAssetTransferHistory
+      summary: Get branch transfer history for an asset
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Transfer events, newest first }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in the caller's branch scope }
   /assets/{id}/lifecycle:
     get:
       operationId: getAssetLifecycleHistory
