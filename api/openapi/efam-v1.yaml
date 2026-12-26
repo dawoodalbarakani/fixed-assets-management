@@ -45,6 +45,7 @@ paths:
     post:
       operationId: registerAsset
       summary: Register a fixed asset as a draft
+      description: Restricted to admin and asset_manager roles. Other authenticated roles receive 403.
       security:
         - bearerAuth: []
       requestBody:
@@ -64,6 +65,8 @@ paths:
           description: Invalid asset data
         "401":
           description: Missing or invalid bearer token
+        "403":
+          description: Authenticated role is not permitted to register assets
         "409":
           description: Asset code already exists
     get:
@@ -142,7 +145,9 @@ components:
           properties:
             id: { type: string, format: uuid }
             username: { type: string }
-            role: { type: string }
+            role:
+              type: string
+              enum: [admin, asset_manager, accountant, auditor, viewer]
     RegisterAssetRequest:
       type: object
       additionalProperties: false
