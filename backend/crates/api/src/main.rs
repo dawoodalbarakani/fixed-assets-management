@@ -1,14 +1,8 @@
 mod config;
 
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::get,
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
 use efam_infrastructure::database::{connect_postgres, DbPool};
 use serde::Serialize;
-use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
