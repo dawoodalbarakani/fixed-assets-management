@@ -90,8 +90,8 @@ async fn fixed_asset_report(
             "Limit must be between 1 and 500 and offset cannot be negative",
         ));
     }
-    if let Some(status) = query.status.as_deref() {
-        if ![
+    if let Some(status) = query.status.as_deref()
+        && ![
             "draft",
             "active",
             "under_maintenance",
@@ -99,13 +99,12 @@ async fn fixed_asset_report(
             "written_off",
         ]
         .contains(&status)
-        {
-            return Err(error(
-                StatusCode::BAD_REQUEST,
-                "invalid_status",
-                "Asset status filter is invalid",
-            ));
-        }
+    {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_status",
+            "Asset status filter is invalid",
+        ));
     }
 
     let branches = allowed_branches(&state, &claims)
