@@ -684,6 +684,335 @@ paths:
         "403": { description: Admin or accountant role required }
         "404": { description: Asset not found in caller branch scope }
         "409": { description: Asset eligibility, prior posting, currency, mapping, fiscal period, or duplicate run validation failed }
+  /assets/{id}/disposal/draft:
+    post:
+      operationId: createAssetDisposalDraft
+      summary: Create an auditable disposal or write-off journal draft
+      description: Requires admin or accountant and branch access. Supports YER-denominated assets only. All scheduled depreciation periods ending on or before the disposal date must already be posted. Calculates accumulated depreciation from posted runs, carrying amount, proceeds, and disposal gain or loss. Creates a balanced draft journal; the asset remains active until the journal is posted.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [disposal_date, proceeds_amount, reason]
+              properties:
+                disposal_date: { type: string, format: date }
+                proceeds_amount: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?
+    post:
+      operationId: createAssetDepreciationDraft
+      summary: Create a reviewable straight-line depreciation journal draft for one asset period
+      description: Requires admin or accountant. The period end must match the asset's anniversary-based schedule and fall within an open GL fiscal period. This initial posting workflow supports YER-denominated asset costs only; foreign-currency conversion is deliberately rejected until an approved period FX-rate workflow exists. Creates a draft only; posting is separate.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: period_end
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "201": { description: Depreciation run and draft journal created }
+        "400": { description: Period end does not match the asset schedule }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin or accountant role required, or branch access denied }
+        "404": { description: Asset not found in caller branch scope }
+        "409": { description: Asset not depreciable, mapping or fiscal period missing, foreign currency requires FX workflow, or period already generated }
+  /assets/{id}/depreciation/{period_end}/cancel:
+    post:
+      operationId: cancelAssetDepreciationDraft
+      summary: Cancel an unposted depreciation draft without deleting its audit trail
+      description: Requires admin or accountant. Only draft journals can be voided. Posted or reversed journals are not cancellable. A cancellation reason is mandatory; the cancelled period may then be regenerated.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: period_end
+          required: true
+          schema: { type: string, format: date }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Draft cancelled; journal retained with voided status }
+        "400": { description: Cancellation reason is invalid }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin or accountant role required, or branch access denied }
+        "404": { description: Asset or depreciation run not found }
+        "409": { description: Journal is posted, reversed, or already cancelled }
+  /assets/{id}/depreciation-schedule:
+    get:
+      operationId: previewStraightLineDepreciation
+      summary: Preview a financial straight-line depreciation schedule
+      description: Non-posting preview only. The caller supplies the depreciation start date and rounding scale; no tax depreciation or general-ledger posting is performed.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: start_date
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: rounding_scale
+          schema: { type: integer, minimum: 0, maximum: 4, default: 2 }
+      responses:
+        "200": { description: Monthly anniversary schedule with accumulated depreciation and net book value }
+        "400": { description: Invalid start date or rounding scale }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in caller branch scope }
+        "409": { description: Asset status does not permit depreciation }
+  /assets/{id}/transfer:
+    post:
+      operationId: transferAsset
+      summary: Transfer an asset to another authorized active branch
+      description: Requires admin or asset_manager, access to both branches, a reason and the current asset version. Transfer and history event commit atomically.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to_branch_id, expected_version, effective_date, reason]
+              properties:
+                to_branch_id: { type: string, format: uuid }
+                expected_version: { type: integer, minimum: 1 }
+                effective_date: { type: string, format: date }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Asset branch updated and transfer history recorded }
+        "400": { description: Same branch or invalid reason }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Insufficient role or destination branch access }
+        "404": { description: Asset not found in source branch scope }
+        "409": { description: Stale version or terminal asset }
+  /assets/{id}/transfers:
+    get:
+      operationId: getAssetTransferHistory
+      summary: Get branch transfer history for an asset
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Transfer events, newest first }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in the caller's branch scope }
+  /assets/{id}/lifecycle:
+    get:
+      operationId: getAssetLifecycleHistory
+      summary: Get lifecycle event history for an asset
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Chronological lifecycle history, newest first }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in the caller's branch scope }
+    post:
+      operationId: transitionAssetLifecycle
+      summary: Activate an asset or start/complete maintenance
+      description: Branch-scoped, optimistic-concurrency-protected transition. Disposal and write-off are intentionally excluded until their accounting postings are implemented.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, expected_version, effective_date, reason]
+              properties:
+                action:
+                  type: string
+                  enum: [activate, start_maintenance, complete_maintenance]
+                expected_version: { type: integer, minimum: 1 }
+                effective_date: { type: string, format: date }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Asset lifecycle transition applied and version incremented }
+        "400": { description: Invalid date or reason }
+        "401": { description: Missing or invalid bearer token }
+        "404": { description: Asset not found in the caller's branch scope }
+        "409": { description: Invalid transition or stale asset version }
+  /assets/{id}:
+    get:
+      operationId: getAsset
+      summary: Get an asset by UUID
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Asset
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "401":
+          description: Missing or invalid bearer token
+        "404":
+          description: Asset not found
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready]
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: Token lifetime in seconds }
+        user:
+          type: object
+          required: [id, username, role]
+          properties:
+            id: { type: string, format: uuid }
+            username: { type: string }
+            role:
+              type: string
+              enum: [admin, asset_manager, accountant, auditor, viewer]
+    RegisterAssetRequest:
+      type: object
+      additionalProperties: false
+      required: [asset_code, name, category_id, branch_id, acquisition_date, available_for_use_date, original_cost, transaction_currency, residual_value, useful_life_months]
+      properties:
+        asset_code: { type: string, minLength: 1, maxLength: 64 }
+        name: { type: string, minLength: 1, maxLength: 250 }
+        category_id: { type: string, format: uuid }
+        branch_id: { type: string, format: uuid }
+        acquisition_date: { type: string, format: date }
+        available_for_use_date: { type: string, format: date }
+        original_cost: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
+        transaction_currency: { type: string, minLength: 3, maxLength: 3 }
+        residual_value: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,4})?$' }
+        useful_life_months: { type: integer, minimum: 1 }
+    Asset:
+      allOf:
+        - $ref: "#/components/schemas/RegisterAssetRequest"
+        - type: object
+          required: [id, status, version]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [draft, active, under_maintenance, disposed, written_off] }
+            version: { type: integer }
+ }
+                proceeds_account_id: { type: string, format: uuid, nullable: true }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "201": { description: Disposal/write-off draft and balanced GL journal created }
+        "400": { description: Invalid disposal date, proceeds account or reason }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin/accountant role or branch access required }
+        "404": { description: Asset not found }
+        "409": { description: Asset is not disposable, depreciation is incomplete, mapping/fiscal period missing, duplicate disposal, or foreign currency requires FX workflow }
+  /disposals/{id}/post:
+    post:
+      operationId: postAssetDisposal
+      summary: Post a disposal or write-off and make the asset terminal
+      description: Requires admin or accountant and branch access. Posts the balanced journal, updates the asset to disposed when proceeds are positive or written_off when proceeds are zero, and writes audit events atomically.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Disposal posted and asset status updated }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin/accountant role or branch access required }
+        "404": { description: Disposal not found }
+        "409": { description: Disposal or journal failed posting validation }
+  /disposals/{id}/cancel:
+    post:
+      operationId: cancelAssetDisposal
+      summary: Cancel an unposted disposal draft without deleting its journal
+      description: Requires admin or accountant and branch access. Voids the draft journal and records a cancellation reason. Posted disposals cannot be cancelled and require a future reversal workflow.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200": { description: Draft cancelled; journal retained with voided status }
+        "400": { description: Invalid cancellation reason }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Admin/accountant role or branch access required }
+        "404": { description: Disposal not found }
+        "409": { description: Disposal is already posted or cancelled }
   /assets/{id}/depreciation/{period_end}/draft:
     post:
       operationId: createAssetDepreciationDraft
