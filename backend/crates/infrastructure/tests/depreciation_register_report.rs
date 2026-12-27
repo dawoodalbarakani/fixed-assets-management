@@ -1,4 +1,4 @@
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 use uuid::Uuid;
 
 async fn create_posted_journal(
@@ -6,6 +6,8 @@ async fn create_posted_journal(
     journal_id: Uuid,
     fiscal_period_id: Uuid,
     actor_id: Uuid,
+    debit_account: Uuid,
+    credit_account: Uuid,
     currency: &str,
     journal_date: &str,
 ) {
@@ -23,19 +25,6 @@ async fn create_posted_journal(
     .execute(pool)
     .await
     .expect("insert depreciation journal");
-
-    let debit_account = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM gl_accounts WHERE code = 'DR-TEST'",
-    )
-    .fetch_one(pool)
-    .await
-    .expect("read debit account");
-    let credit_account = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM gl_accounts WHERE code = 'CR-TEST'",
-    )
-    .fetch_one(pool)
-    .await
-    .expect("read credit account");
 
     sqlx::query(
         "INSERT INTO gl_journal_lines
@@ -137,17 +126,6 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     }
 
     sqlx::query(
-        "INSERT INTO gl_accounts (id, code, name, account_type) VALUES
-         ($1,'DR-TEST','Depreciation Report Debit','expense'),
-         ($2,'CR-TEST','Depreciation Report Credit','asset')",
-    )
-    .bind(Uuid::new_v4())
-    .bind(Uuid::new_v4())
-    .execute(&pool)
-    .await
-    .expect("insert report test accounts");
-
-    sqlx::query(
         "INSERT INTO gl_fiscal_periods (id, code, name, start_date, end_date)
          VALUES ($1,$2,'Depreciation Report FY','2026-01-01','2026-12-31')",
     )
@@ -157,12 +135,25 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     .await
     .expect("insert report fiscal period");
 
+    let debit_account = Uuid::new_v4();
+    let credit_account = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO gl_accounts (id, code, name, account_type) VALUES ($1,$2,'Report Debit','expense'), ($3,$4,'Report Credit','asset')",
+    )
+    .bind(debit_account)
+    .bind(format!("DR-{}", debit_account.simple()))
+    .bind(credit_account)
+    .bind(format!("CR-{}", credit_account.simple()))
+    .execute(&pool)
+    .await
+    .expect("insert report test accounts");
+
     let yer_jan_id = Uuid::new_v4();
     let yer_feb_id = Uuid::new_v4();
     let usd_jan_id = Uuid::new_v4();
-    create_posted_journal(&pool, yer_jan_id, period_id, actor_id, "YER", "2026-01-31").await;
-    create_posted_journal(&pool, yer_feb_id, period_id, actor_id, "YER", "2026-02-28").await;
-    create_posted_journal(&pool, usd_jan_id, period_id, actor_id, "USD", "2026-01-31").await;
+    create_posted_journal(&pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", "2026-01-31").await;
+    create_posted_journal(&pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", "2026-02-28").await;
+    create_posted_journal(&pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", "2026-01-31").await;
 
     for (asset_id, journal_id, date, amount) in [
         (yer_asset_id, yer_jan_id, "2026-01-31", 10.0_f64),
@@ -303,7 +294,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
 
     let totals = sqlx::query(
         "SELECT a.transaction_currency, COUNT(*)::BIGINT AS run_count,
-                SUM(r.depreciation_amount)::NUMERIC(20,4) AS amount
+                SUM(r.depreciation_amount)::NUMERIC(20,4)::TEXT AS amount
          FROM asset_depreciation_runs r
          JOIN gl_journal_entries j ON j.id = r.journal_entry_id AND j.status = 'posted'
          JOIN assets a ON a.id = r.asset_id
@@ -317,13 +308,13 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     assert_eq!(totals.len(), 2);
     assert_eq!(totals[0].get::<String, _>("transaction_currency").trim(), "USD");
     assert_eq!(totals[0].get::<i64, _>("run_count"), 1);
-    assert_eq!(totals[0].get::<rust_decimal::Decimal, _>("amount"), rust_decimal::Decimal::from(5));
+    assert_eq!(totals[0].get::<String, _>("amount"), "5.0000");
     assert_eq!(totals[1].get::<String, _>("transaction_currency").trim(), "YER");
     assert_eq!(totals[1].get::<i64, _>("run_count"), 2);
-    assert_eq!(totals[1].get::<rust_decimal::Decimal, _>("amount"), rust_decimal::Decimal::from(30));
+    assert_eq!(totals[1].get::<String, _>("amount"), "30.0000");
 
-    let cumulative: rust_decimal::Decimal = sqlx::query_scalar(
-        "SELECT SUM(r.depreciation_amount)
+    let cumulative: String = sqlx::query_scalar::<_, String>(
+        "SELECT SUM(r.depreciation_amount)::NUMERIC(20,4)::TEXT
          FROM asset_depreciation_runs r
          JOIN gl_journal_entries j ON j.id = r.journal_entry_id AND j.status = 'posted'
          WHERE r.asset_id = $1 AND r.depreciation_period_end <= '2026-02-28'
@@ -333,7 +324,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     .fetch_one(&pool)
     .await
     .expect("calculate cumulative posted depreciation");
-    assert_eq!(cumulative, rust_decimal::Decimal::from(30));
+    assert_eq!(cumulative, "30.0000");
 
     pool.close().await;
 }
