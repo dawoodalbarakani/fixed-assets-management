@@ -372,5 +372,63 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
             .expect("read journal after rollback");
     assert_eq!(rolled_back_status, "draft");
 
+
+    // A disposal draft blocks posting any later depreciation journal for the same asset.
+    sqlx::query(
+        "INSERT INTO asset_disposals
+         (id, asset_id, disposal_date, proceeds_amount, accumulated_depreciation_amount,
+          carrying_amount, journal_entry_id, reason, created_by)
+         VALUES ($1,$2,'2026-02-15',0,0,1000,$3,'Write-off integration test',$4)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(asset_id)
+    .bind(unbalanced_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("create disposal draft");
+
+    let guarded_run_id = Uuid::new_v4();
+    let guarded_journal_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO gl_journal_entries
+         (id, reference, description, journal_date, fiscal_period_id, currency,
+          created_by, source_type, source_id)
+         VALUES ($1,'DEP-GUARD-001','Guarded depreciation','2026-02-28',$2,'YER',
+                 $3,'asset_depreciation',$4)",
+    )
+    .bind(guarded_journal_id)
+    .bind(period_id)
+    .bind(user_id)
+    .bind(guarded_run_id)
+    .execute(&pool)
+    .await
+    .expect("create guarded depreciation journal");
+    sqlx::query(
+        "INSERT INTO asset_depreciation_runs
+         (id, asset_id, depreciation_period_end, depreciation_amount, journal_entry_id, created_by)
+         VALUES ($1,$2,'2026-02-28',18.7500,$3,$4)",
+    )
+    .bind(guarded_run_id)
+    .bind(asset_id)
+    .bind(guarded_journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await
+    .expect("create guarded depreciation run");
+    let blocked_depreciation_post = sqlx::query(
+        "UPDATE gl_journal_entries
+         SET status = 'posted', posted_by = $2, posted_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(guarded_journal_id)
+    .bind(user_id)
+    .execute(&pool)
+    .await;
+    assert!(
+        blocked_depreciation_post.is_err(),
+        "depreciation must not post after a disposal draft exists"
+    );
+
     pool.close().await;
 }
