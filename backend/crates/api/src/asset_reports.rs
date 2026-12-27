@@ -60,7 +60,7 @@ struct CurrencyTotals {
 struct AssetReportResponse {
     as_of_date: NaiveDate,
     items: Vec<AssetReportItem>,
-    totals_by_currency: Vec<CurrencyTotals>,
+    page_totals_by_currency: Vec<CurrencyTotals>,
     total_count: i64,
     limit: i64,
     offset: i64,
@@ -121,11 +121,11 @@ async fn fixed_asset_report(
          ORDER BY a.asset_code
          LIMIT $6 OFFSET $7",
     )
+    .bind(as_of_date)
     .bind(branches.clone())
     .bind(query.branch_id)
     .bind(query.category_id)
     .bind(query.status.as_deref())
-    .bind(as_of_date)
     .bind(limit)
     .bind(offset)
     .fetch_all(&state.db)
@@ -190,7 +190,7 @@ async fn fixed_asset_report(
     Ok(Json(AssetReportResponse {
         as_of_date,
         items,
-        totals_by_currency,
+        page_totals_by_currency: totals_by_currency,
         total_count: count,
         limit,
         offset,
