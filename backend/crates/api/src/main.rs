@@ -1,6 +1,7 @@
 mod admin;
 mod asset_accounting;
 mod asset_disposal;
+mod asset_reports;
 mod assets;
 mod auth;
 mod config;
@@ -93,6 +94,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let protected_asset_disposal = asset_disposal::router().route_layer(
         middleware::from_fn_with_state(state.clone(), auth::require_auth),
     );
+    let protected_asset_reports = asset_reports::router().route_layer(
+        middleware::from_fn_with_state(state.clone(), auth::require_auth),
+    );
     let protected_password = password::router().route_layer(middleware::from_fn_with_state(
         state.clone(),
         auth::require_auth,
@@ -109,6 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(protected_admin)
         .merge(protected_asset_accounting)
         .merge(protected_asset_disposal)
+        .merge(protected_asset_reports)
         .merge(protected_ledger)
         .merge(protected_password)
         .merge(protected_master_data)
