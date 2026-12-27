@@ -109,7 +109,9 @@ Asset transfers:
 
 Asset lifecycle:
 - `POST /api/v1/assets/{id}/lifecycle` supports `activate`, `start_maintenance`, and `complete_maintenance`. Each transition requires the expected asset version, effective date and reason; the database update and append-only lifecycle event are committed atomically. `GET /api/v1/assets/{id}/lifecycle` returns the scoped event history. A stale version returns HTTP 409.
-- Disposal and write-off are deliberately not exposed yet: they must be integrated with the accounting journal and gain/loss calculations before they can safely become terminal states.
+- `POST /api/v1/assets/{id}/disposal/draft` creates a branch-scoped disposal/write-off draft for YER assets. It requires all scheduled depreciation periods ending on or before the disposal date to be posted, calculates carrying value from posted depreciation runs, and builds a balanced journal using category asset/accumulated-depreciation/gain/loss mappings. Positive proceeds debit the selected active asset (cash/bank) account; zero proceeds are treated as a write-off. The asset remains active until posting.
+- `POST /api/v1/disposals/{id}/post` atomically posts the journal and changes asset status to `disposed` (positive proceeds) or `written_off` (zero proceeds). `POST /api/v1/disposals/{id}/cancel` voids a draft journal and preserves its audit trail. Posted disposals cannot be cancelled; a reversal workflow remains future work.
+- Foreign-currency disposals are rejected until the approved FX-rate workflow is implemented.
 
 Authenticated reference-data routes:
 - `GET /api/v1/branches`: list active branches visible to the caller; non-admin users only see explicitly granted branches.
