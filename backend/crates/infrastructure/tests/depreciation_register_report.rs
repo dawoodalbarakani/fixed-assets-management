@@ -2,16 +2,28 @@ use chrono::NaiveDate;
 use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 use uuid::Uuid;
 
-async fn create_posted_journal(
-    pool: &PgPool,
+struct PostedJournalFixture<'a> {
+    pool: &'a PgPool,
     journal_id: Uuid,
     fiscal_period_id: Uuid,
     actor_id: Uuid,
     debit_account: Uuid,
     credit_account: Uuid,
-    currency: &str,
+    currency: &'a str,
     journal_date: NaiveDate,
-) {
+}
+
+async fn create_posted_journal(fixture: PostedJournalFixture<'_>) {
+    let PostedJournalFixture {
+        pool,
+        journal_id,
+        fiscal_period_id,
+        actor_id,
+        debit_account,
+        credit_account,
+        currency,
+        journal_date,
+    } = fixture;
     sqlx::query(
         "INSERT INTO gl_journal_entries
          (id, reference, description, journal_date, fiscal_period_id, currency, created_by)
@@ -165,38 +177,38 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let yer_jan_id = Uuid::new_v4();
     let yer_feb_id = Uuid::new_v4();
     let usd_jan_id = Uuid::new_v4();
-    create_posted_journal(
-        &pool,
-        yer_jan_id,
-        period_id,
+    create_posted_journal(PostedJournalFixture {
+        pool: &pool,
+        journal_id: yer_jan_id,
+        fiscal_period_id: period_id,
         actor_id,
         debit_account,
         credit_account,
-        "YER",
-        yer_jan_date,
-    )
+        currency: "YER",
+        journal_date: yer_jan_date,
+    })
     .await;
-    create_posted_journal(
-        &pool,
-        yer_feb_id,
-        period_id,
+    create_posted_journal(PostedJournalFixture {
+        pool: &pool,
+        journal_id: yer_feb_id,
+        fiscal_period_id: period_id,
         actor_id,
         debit_account,
         credit_account,
-        "YER",
-        yer_feb_date,
-    )
+        currency: "YER",
+        journal_date: yer_feb_date,
+    })
     .await;
-    create_posted_journal(
-        &pool,
-        usd_jan_id,
-        period_id,
+    create_posted_journal(PostedJournalFixture {
+        pool: &pool,
+        journal_id: usd_jan_id,
+        fiscal_period_id: period_id,
         actor_id,
         debit_account,
         credit_account,
-        "USD",
-        usd_jan_date,
-    )
+        currency: "USD",
+        journal_date: usd_jan_date,
+    })
     .await;
 
     for (asset_id, journal_id, date, amount) in [
