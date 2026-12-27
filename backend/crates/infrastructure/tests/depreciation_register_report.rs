@@ -76,7 +76,8 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let yer_asset_id = Uuid::new_v4();
     let usd_asset_id = Uuid::new_v4();
     let period_id = Uuid::new_v4();
-    let year = 3000 + (u16::from_be_bytes([actor_id.as_bytes()[0], actor_id.as_bytes()[1]]) % 6000) as i32;
+    let year =
+        3000 + (u16::from_be_bytes([actor_id.as_bytes()[0], actor_id.as_bytes()[1]]) % 6000) as i32;
     let period_start = NaiveDate::from_ymd_opt(year, 1, 1).unwrap();
     let period_end = NaiveDate::from_ymd_opt(year, 12, 31).unwrap();
     let yer_jan_date = NaiveDate::from_ymd_opt(year, 1, 31).unwrap();
@@ -161,9 +162,18 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let yer_jan_id = Uuid::new_v4();
     let yer_feb_id = Uuid::new_v4();
     let usd_jan_id = Uuid::new_v4();
-    create_posted_journal(&pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", yer_jan_date).await;
-    create_posted_journal(&pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", yer_feb_date).await;
-    create_posted_journal(&pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", usd_jan_date).await;
+    create_posted_journal(
+        &pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", yer_jan_date,
+    )
+    .await;
+    create_posted_journal(
+        &pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", yer_feb_date,
+    )
+    .await;
+    create_posted_journal(
+        &pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", usd_jan_date,
+    )
+    .await;
 
     for (asset_id, journal_id, date, amount) in [
         (yer_asset_id, yer_jan_id, yer_jan_date, 10.0_f64),
@@ -219,7 +229,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
          (id, reference, description, journal_date, fiscal_period_id, currency,
           status, created_by, posted_by, posted_at)
          VALUES ($1,'DR-REVERSED','Reversed depreciation',$2,$3,'YER',
-                 'reversed',$3,$3,NOW())",
+                 'reversed',$4,$4,NOW())",
     )
     .bind(reversed_journal_id)
     .bind(NaiveDate::from_ymd_opt(year, 4, 30).unwrap())
@@ -310,7 +320,10 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     .fetch_one(&pool)
     .await
     .expect("count posted report rows");
-    assert_eq!(total_count, 3, "draft, reversed, and cancelled runs are excluded");
+    assert_eq!(
+        total_count, 3,
+        "draft, reversed, and cancelled runs are excluded"
+    );
 
     let totals = sqlx::query(
         "SELECT a.transaction_currency, COUNT(*)::BIGINT AS run_count,
@@ -328,10 +341,16 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     .await
     .expect("query totals grouped by currency");
     assert_eq!(totals.len(), 2);
-    assert_eq!(totals[0].get::<String, _>("transaction_currency").trim(), "USD");
+    assert_eq!(
+        totals[0].get::<String, _>("transaction_currency").trim(),
+        "USD"
+    );
     assert_eq!(totals[0].get::<i64, _>("run_count"), 1);
     assert_eq!(totals[0].get::<String, _>("amount"), "5.0000");
-    assert_eq!(totals[1].get::<String, _>("transaction_currency").trim(), "YER");
+    assert_eq!(
+        totals[1].get::<String, _>("transaction_currency").trim(),
+        "YER"
+    );
     assert_eq!(totals[1].get::<i64, _>("run_count"), 2);
     assert_eq!(totals[1].get::<String, _>("amount"), "30.0000");
 
