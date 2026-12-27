@@ -94,12 +94,14 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     .await
     .expect("insert report test user");
 
-    sqlx::query("INSERT INTO branches (id, code, name) VALUES ($1,$2,'Depreciation Report Branch')")
-        .bind(branch_id)
-        .bind(format!("DR-B-{}", branch_id.simple()))
-        .execute(&pool)
-        .await
-        .expect("insert report test branch");
+    sqlx::query(
+        "INSERT INTO branches (id, code, name) VALUES ($1,$2,'Depreciation Report Branch')",
+    )
+    .bind(branch_id)
+    .bind(format!("DR-B-{}", branch_id.simple()))
+    .execute(&pool)
+    .await
+    .expect("insert report test branch");
 
     sqlx::query(
         "INSERT INTO asset_categories (id, code, name)
