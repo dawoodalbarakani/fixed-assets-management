@@ -115,9 +115,15 @@ async fn create_disposal_draft(
         ));
     }
 
-    let branches = allowed_branches(&state, &claims).await.map_err(|(status, _)| {
-        error(status, "authorization_unavailable", "Branch authorization could not be checked")
-    })?;
+    let branches = allowed_branches(&state, &claims)
+        .await
+        .map_err(|(status, _)| {
+            error(
+                status,
+                "authorization_unavailable",
+                "Branch authorization could not be checked",
+            )
+        })?;
     let asset = state
         .assets
         .find_by_id_scoped(asset_id, branches.as_deref())
@@ -495,9 +501,15 @@ async fn post_disposal(
 ) -> Result<Json<DisposalResponse>, (StatusCode, Json<ApiError>)> {
     require_accounting_role(&claims)?;
     let actor = actor_id(&claims)?;
-    let branches = allowed_branches(&state, &claims).await.map_err(|(status, _)| {
-        error(status, "authorization_unavailable", "Branch authorization could not be checked")
-    })?;
+    let branches = allowed_branches(&state, &claims)
+        .await
+        .map_err(|(status, _)| {
+            error(
+                status,
+                "authorization_unavailable",
+                "Branch authorization could not be checked",
+            )
+        })?;
     let mut tx = state.db.begin().await.map_err(|e| {
         tracing::error!(%e, "disposal posting transaction start failed");
         error(
@@ -635,9 +647,15 @@ async fn cancel_disposal(
             "Cancellation reason must contain between 1 and 500 characters",
         ));
     }
-    let branches = allowed_branches(&state, &claims).await.map_err(|(status, _)| {
-        error(status, "authorization_unavailable", "Branch authorization could not be checked")
-    })?;
+    let branches = allowed_branches(&state, &claims)
+        .await
+        .map_err(|(status, _)| {
+            error(
+                status,
+                "authorization_unavailable",
+                "Branch authorization could not be checked",
+            )
+        })?;
     let mut tx = state.db.begin().await.map_err(|e| {
         tracing::error!(%e, "disposal cancellation transaction start failed");
         error(
