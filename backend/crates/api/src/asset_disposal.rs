@@ -79,7 +79,7 @@ async fn create_disposal_draft(
     require_accounting_role(&claims)?;
     let actor = actor_id(&claims)?;
     let reason = input.reason.trim().to_owned();
-    if reason.is_empty() || reason.len() > 500 || input.proceeds_amount < Decimal::ZERO {
+    if reason.is_empty() || reason.len() > 500 || input.proceeds_amount < Decimal::ZERO || input.proceeds_amount.scale() > 4 {
         return Err(error(StatusCode::BAD_REQUEST, "invalid_disposal", "Reason and proceeds amount are invalid"));
     }
     if (input.proceeds_amount > Decimal::ZERO) != input.proceeds_account_id.is_some() {
@@ -135,6 +135,20 @@ async fn create_disposal_draft(
         if posted_count != due_periods.len() as i64 {
             return Err(error(StatusCode::CONFLICT, "depreciation_not_up_to_date", "All scheduled depreciation periods ending on or before the disposal date must be posted before disposal"));
         }
+    }
+
+    let later_runs_exist: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM asset_depreciation_runs r
+            WHERE r.asset_id = $1 AND r.depreciation_period_end > $2
+              AND r.cancelled_at IS NULL
+        )",
+    ).bind(asset_id).bind(input.disposal_date).fetch_one(&mut *tx).await.map_err(|e| {
+        tracing::error!(%e, "future depreciation lookup failed");
+        error(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Future depreciation periods could not be checked")
+    })?;
+    if later_runs_exist {
+        return Err(error(StatusCode::CONFLICT, "future_depreciation_exists", "Cancel any depreciation drafts after the disposal date and ensure no later depreciation has been posted before preparing disposal"));
     }
 
     let accumulated: Decimal = sqlx::query_scalar(
