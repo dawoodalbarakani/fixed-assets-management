@@ -203,9 +203,7 @@ async fn depreciation_register(
             .trim()
             .to_owned();
         let amount: Decimal = row.get("depreciation_amount");
-        let total = totals
-            .entry(currency.clone())
-            .or_insert((0, Decimal::ZERO));
+        let total = totals.entry(currency.clone()).or_insert((0, Decimal::ZERO));
         total.0 += 1;
         total.1 += amount;
         items.push(RegisterItem {
@@ -225,11 +223,13 @@ async fn depreciation_register(
     }
     let period_totals_by_currency = totals
         .into_iter()
-        .map(|(currency, (run_count, depreciation_amount))| CurrencyTotal {
-            currency,
-            run_count,
-            depreciation_amount,
-        })
+        .map(
+            |(currency, (run_count, depreciation_amount))| CurrencyTotal {
+                currency,
+                run_count,
+                depreciation_amount,
+            },
+        )
         .collect();
 
     Ok(Json(RegisterResponse {
