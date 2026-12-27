@@ -684,6 +684,38 @@ paths:
         "403": { description: Admin or accountant role required }
         "404": { description: Asset not found in caller branch scope }
         "409": { description: Asset eligibility, prior posting, currency, mapping, fiscal period, or duplicate run validation failed }
+  /reports/fixed-assets:
+    get:
+      operationId: getFixedAssetValuationReport
+      summary: Report fixed asset cost, posted accumulated depreciation and net book value
+      description: Branch-scoped report as of a requested date. Includes only posted depreciation journals and posted disposals; cancelled runs and draft journals are excluded. Values and page totals are grouped by each asset transaction currency. No foreign-exchange translation or tax depreciation is applied.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: as_of_date
+          schema: { type: string, format: date }
+          description: Defaults to the current UTC date.
+        - in: query
+          name: branch_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: category_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: status
+          schema: { type: string, enum: [draft, active, under_maintenance, disposed, written_off] }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200": { description: Paginated fixed asset valuation report with page totals by transaction currency }
+        "400": { description: Invalid status or pagination }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Requested branch is outside caller's branch grants }
   /assets/{id}/disposal/draft:
     post:
       operationId: createAssetDisposalDraft
