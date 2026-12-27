@@ -11,9 +11,17 @@ use sqlx::Row;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-use crate::{AppState, assets::{ApiError, allowed_branches}, auth::Claims};
+use crate::{
+    AppState,
+    assets::{ApiError, allowed_branches},
+    auth::Claims,
+};
 
-fn error(status: StatusCode, code: &'static str, message: &'static str) -> (StatusCode, Json<ApiError>) {
+fn error(
+    status: StatusCode,
+    code: &'static str,
+    message: &'static str,
+) -> (StatusCode, Json<ApiError>) {
     (status, Json(ApiError { code, message }))
 }
 
@@ -76,20 +84,46 @@ async fn fixed_asset_report(
     let limit = query.limit.unwrap_or(100);
     let offset = query.offset.unwrap_or(0);
     if !(1..=500).contains(&limit) || offset < 0 {
-        return Err(error(StatusCode::BAD_REQUEST, "invalid_pagination", "Limit must be between 1 and 500 and offset cannot be negative"));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_pagination",
+            "Limit must be between 1 and 500 and offset cannot be negative",
+        ));
     }
     if let Some(status) = query.status.as_deref() {
-        if !["draft", "active", "under_maintenance", "disposed", "written_off"].contains(&status) {
-            return Err(error(StatusCode::BAD_REQUEST, "invalid_status", "Asset status filter is invalid"));
+        if ![
+            "draft",
+            "active",
+            "under_maintenance",
+            "disposed",
+            "written_off",
+        ]
+        .contains(&status)
+        {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "invalid_status",
+                "Asset status filter is invalid",
+            ));
         }
     }
 
-    let branches = allowed_branches(&state, &claims).await.map_err(|(status, _)| {
-        error(status, "authorization_unavailable", "Branch authorization could not be checked")
-    })?;
+    let branches = allowed_branches(&state, &claims)
+        .await
+        .map_err(|(status, _)| {
+            error(
+                status,
+                "authorization_unavailable",
+                "Branch authorization could not be checked",
+            )
+        })?;
     if let (Some(branch_id), Some(allowed)) = (query.branch_id, branches.as_ref()) {
         if !allowed.contains(&branch_id) {
-            return Err(error(StatusCode::FORBIDDEN, "branch_access_denied", "You are not assigned to the requested branch"));
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "branch_access_denied",
+                "You are not assigned to the requested branch",
+            ));
         }
     }
     let rows = sqlx::query(
@@ -153,17 +187,29 @@ async fn fixed_asset_report(
     .await
     .map_err(|e| {
         tracing::error!(%e, "fixed asset report count failed");
-        error(StatusCode::INTERNAL_SERVER_ERROR, "report_query_failed", "Fixed asset report count could not be generated")
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "report_query_failed",
+            "Fixed asset report count could not be generated",
+        )
     })?;
 
     let mut items = Vec::with_capacity(rows.len());
     let mut totals: BTreeMap<String, (i64, Decimal, Decimal, Decimal)> = BTreeMap::new();
     for row in rows {
-        let currency: String = row.get::<String, _>("transaction_currency").trim().to_owned();
+        let currency: String = row
+            .get::<String, _>("transaction_currency")
+            .trim()
+            .to_owned();
         let original_cost: Decimal = row.get("original_cost");
         let accumulated_depreciation: Decimal = row.get("accumulated_depreciation");
         let net_book_value: Decimal = row.get("net_book_value");
-        let entry = totals.entry(currency.clone()).or_insert((0, Decimal::ZERO, Decimal::ZERO, Decimal::ZERO));
+        let entry = totals.entry(currency.clone()).or_insert((
+            0,
+            Decimal::ZERO,
+            Decimal::ZERO,
+            Decimal::ZERO,
+        ));
         entry.0 += 1;
         entry.1 += original_cost;
         entry.2 += accumulated_depreciation;
@@ -183,9 +229,20 @@ async fn fixed_asset_report(
             disposed_as_of_date: row.get("disposed_as_of_date"),
         });
     }
-    let totals_by_currency = totals.into_iter().map(|(currency, (asset_count, original_cost, accumulated_depreciation, net_book_value))| {
-        CurrencyTotals { currency, asset_count, original_cost, accumulated_depreciation, net_book_value }
-    }).collect();
+    let totals_by_currency = totals
+        .into_iter()
+        .map(
+            |(currency, (asset_count, original_cost, accumulated_depreciation, net_book_value))| {
+                CurrencyTotals {
+                    currency,
+                    asset_count,
+                    original_cost,
+                    accumulated_depreciation,
+                    net_book_value,
+                }
+            },
+        )
+        .collect();
 
     Ok(Json(AssetReportResponse {
         as_of_date,
