@@ -302,7 +302,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
         "SELECT COUNT(*)::BIGINT
          FROM asset_depreciation_runs r
          JOIN gl_journal_entries j ON j.id = r.journal_entry_id AND j.status = 'posted'
-         WHERE r.depreciation_period_end BETWEEN '2026-01-01' AND '2026-12-31'
+         WHERE r.depreciation_period_end BETWEEN $1 AND $2
            AND r.cancelled_at IS NULL",
     )
     .bind(period_start)
@@ -318,7 +318,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
          FROM asset_depreciation_runs r
          JOIN gl_journal_entries j ON j.id = r.journal_entry_id AND j.status = 'posted'
          JOIN assets a ON a.id = r.asset_id
-         WHERE r.depreciation_period_end BETWEEN '2026-01-01' AND '2026-12-31'
+         WHERE r.depreciation_period_end BETWEEN $1 AND $2
            AND r.cancelled_at IS NULL
          GROUP BY a.transaction_currency ORDER BY a.transaction_currency",
     )
