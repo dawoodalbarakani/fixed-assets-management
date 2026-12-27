@@ -201,14 +201,14 @@ async fn create_disposal_draft(
         })?;
     let branch_id: Uuid = locked.get("branch_id");
     let status: String = locked.get("status");
-    if let Some(allowed) = branches.as_ref() {
-        if !allowed.contains(&branch_id) {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "branch_access_denied",
-                "You are not assigned to the asset branch",
-            ));
-        }
+    if let Some(allowed) = branches.as_ref()
+        && !allowed.contains(&branch_id)
+    {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "branch_access_denied",
+            "You are not assigned to the asset branch",
+        ));
     }
     if !matches!(status.as_str(), "active" | "under_maintenance") {
         return Err(error(
@@ -542,14 +542,14 @@ async fn post_disposal(
         )
     })?;
     let branch_id: Uuid = row.get("branch_id");
-    if let Some(allowed) = branches.as_ref() {
-        if !allowed.contains(&branch_id) {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "branch_access_denied",
-                "You are not assigned to the asset branch",
-            ));
-        }
+    if let Some(allowed) = branches.as_ref()
+        && !allowed.contains(&branch_id)
+    {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "branch_access_denied",
+            "You are not assigned to the asset branch",
+        ));
     }
     let status: String = row.get("status");
     let asset_status: String = row.get("asset_status");
@@ -688,14 +688,14 @@ async fn cancel_disposal(
         )
     })?;
     let branch_id: Uuid = row.get("branch_id");
-    if let Some(allowed) = branches.as_ref() {
-        if !allowed.contains(&branch_id) {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "branch_access_denied",
-                "You are not assigned to the asset branch",
-            ));
-        }
+    if let Some(allowed) = branches.as_ref()
+        && !allowed.contains(&branch_id)
+    {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "branch_access_denied",
+            "You are not assigned to the asset branch",
+        ));
     }
     if row.get::<String, _>("status") != "draft" {
         return Err(error(
