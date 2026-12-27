@@ -1,11 +1,11 @@
 mod admin;
 mod asset_accounting;
 mod asset_disposal;
-mod depreciation_register;
 mod asset_reports;
 mod assets;
 mod auth;
 mod config;
+mod depreciation_register;
 mod ledger;
 mod master_data;
 mod password;
