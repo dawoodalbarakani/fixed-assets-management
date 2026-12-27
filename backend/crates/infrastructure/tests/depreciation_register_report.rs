@@ -153,7 +153,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
          VALUES ($1,$2,'Depreciation Report FY',$3,$4)",
     )
     .bind(period_id)
-    .bind(format!("DR-FY-{}", period_id.simple()))
+    .bind(format!("DR-{}", &period_id.simple().to_string()[..12]))
     .bind(period_start)
     .bind(period_end)
     .execute(&pool)
