@@ -46,8 +46,11 @@ DECLARE
 BEGIN
     IF NEW.status = 'posted' AND OLD.status = 'draft'
        AND NEW.source_type IN ('asset_depreciation', 'asset_depreciation_batch') THEN
-        SELECT asset_id INTO target_asset_id
-          FROM asset_depreciation_runs WHERE id = NEW.source_id;
+        SELECT r.asset_id INTO target_asset_id
+          FROM asset_depreciation_runs r
+          JOIN assets a ON a.id = r.asset_id
+         WHERE r.id = NEW.source_id
+         FOR UPDATE OF a;
         IF target_asset_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM asset_disposals
              WHERE asset_id = target_asset_id AND status IN ('draft', 'posted')
