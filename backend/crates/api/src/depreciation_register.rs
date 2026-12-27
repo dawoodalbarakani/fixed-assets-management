@@ -237,7 +237,10 @@ async fn depreciation_register(
             category: row.get("category_name"),
             branch: row.get("branch_name"),
             depreciation_period_end: row.get("depreciation_period_end"),
-            transaction_currency: row.get::<String, _>("transaction_currency").trim().to_owned(),
+            transaction_currency: row
+                .get::<String, _>("transaction_currency")
+                .trim()
+                .to_owned(),
             depreciation_amount: row.get("depreciation_amount"),
             cumulative_depreciation: row.get("cumulative_depreciation"),
             journal_entry_id: row.get("journal_entry_id"),
