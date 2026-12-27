@@ -76,6 +76,12 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let yer_asset_id = Uuid::new_v4();
     let usd_asset_id = Uuid::new_v4();
     let period_id = Uuid::new_v4();
+    let year = 3000 + (u16::from_be_bytes([actor_id.as_bytes()[0], actor_id.as_bytes()[1]]) % 6000) as i32;
+    let period_start = NaiveDate::from_ymd_opt(year, 1, 1).unwrap();
+    let period_end = NaiveDate::from_ymd_opt(year, 12, 31).unwrap();
+    let yer_jan_date = NaiveDate::from_ymd_opt(year, 1, 31).unwrap();
+    let yer_feb_date = NaiveDate::from_ymd_opt(year, 2, 28).unwrap();
+    let usd_jan_date = yer_jan_date;
 
     sqlx::query(
         "INSERT INTO users (id, username, password_hash, role)
@@ -113,7 +119,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
              (id, asset_code, name, category_id, branch_id, acquisition_date,
               available_for_use_date, original_cost, transaction_currency,
               residual_value, useful_life_months, status)
-             VALUES ($1,$2,$3,$4,$5,'2026-01-01','2026-01-01',1000,$6,0,48,'active')",
+             VALUES ($1,$2,$3,$4,$5,$7,$7,1000,$6,0,48,'active')",
         )
         .bind(asset_id)
         .bind(format!("{code}-{}", asset_id.simple()))
@@ -121,6 +127,7 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
         .bind(category_id)
         .bind(branch_id)
         .bind(currency)
+        .bind(period_start)
         .execute(&pool)
         .await
         .expect("insert report test asset");
@@ -128,10 +135,12 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
 
     sqlx::query(
         "INSERT INTO gl_fiscal_periods (id, code, name, start_date, end_date)
-         VALUES ($1,$2,'Depreciation Report FY','2026-01-01','2026-12-31')",
+         VALUES ($1,$2,'Depreciation Report FY',$3,$4)",
     )
     .bind(period_id)
     .bind(format!("DR-FY-{}", period_id.simple()))
+    .bind(period_start)
+    .bind(period_end)
     .execute(&pool)
     .await
     .expect("insert report fiscal period");
@@ -152,14 +161,14 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let yer_jan_id = Uuid::new_v4();
     let yer_feb_id = Uuid::new_v4();
     let usd_jan_id = Uuid::new_v4();
-    create_posted_journal(&pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", NaiveDate::from_ymd_opt(2026, 1, 31).unwrap()).await;
-    create_posted_journal(&pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()).await;
-    create_posted_journal(&pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", NaiveDate::from_ymd_opt(2026, 1, 31).unwrap()).await;
+    create_posted_journal(&pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", yer_jan_date).await;
+    create_posted_journal(&pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", yer_feb_date).await;
+    create_posted_journal(&pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", usd_jan_date).await;
 
     for (asset_id, journal_id, date, amount) in [
-        (yer_asset_id, yer_jan_id, NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(), 10.0_f64),
-        (yer_asset_id, yer_feb_id, NaiveDate::from_ymd_opt(2026, 2, 28).unwrap(), 20.0_f64),
-        (usd_asset_id, usd_jan_id, NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(), 5.0_f64),
+        (yer_asset_id, yer_jan_id, yer_jan_date, 10.0_f64),
+        (yer_asset_id, yer_feb_id, yer_feb_date, 20.0_f64),
+        (usd_asset_id, usd_jan_id, usd_jan_date, 5.0_f64),
     ] {
         sqlx::query(
             "INSERT INTO asset_depreciation_runs
@@ -181,9 +190,10 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     sqlx::query(
         "INSERT INTO gl_journal_entries
          (id, reference, description, journal_date, fiscal_period_id, currency, created_by)
-         VALUES ($1,'DR-DRAFT','Draft depreciation','2026-03-31',$2,'YER',$3)",
+         VALUES ($1,'DR-DRAFT','Draft depreciation',$2,$3,'YER',$4)",
     )
     .bind(draft_journal_id)
+    .bind(NaiveDate::from_ymd_opt(year, 3, 31).unwrap())
     .bind(period_id)
     .bind(actor_id)
     .execute(&pool)
@@ -192,10 +202,11 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     sqlx::query(
         "INSERT INTO asset_depreciation_runs
          (id, asset_id, depreciation_period_end, depreciation_amount, journal_entry_id, created_by)
-         VALUES ($1,$2,'2026-03-31',30,$3,$4)",
+         VALUES ($1,$2,$3,30,$4,$5)",
     )
     .bind(Uuid::new_v4())
     .bind(yer_asset_id)
+    .bind(NaiveDate::from_ymd_opt(year, 3, 31).unwrap())
     .bind(draft_journal_id)
     .bind(actor_id)
     .execute(&pool)
@@ -207,10 +218,11 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
         "INSERT INTO gl_journal_entries
          (id, reference, description, journal_date, fiscal_period_id, currency,
           status, created_by, posted_by, posted_at)
-         VALUES ($1,'DR-REVERSED','Reversed depreciation','2026-04-30',$2,'YER',
+         VALUES ($1,'DR-REVERSED','Reversed depreciation',$2,$3,'YER',
                  'reversed',$3,$3,NOW())",
     )
     .bind(reversed_journal_id)
+    .bind(NaiveDate::from_ymd_opt(year, 4, 30).unwrap())
     .bind(period_id)
     .bind(actor_id)
     .execute(&pool)
@@ -219,10 +231,11 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     sqlx::query(
         "INSERT INTO asset_depreciation_runs
          (id, asset_id, depreciation_period_end, depreciation_amount, journal_entry_id, created_by)
-         VALUES ($1,$2,'2026-04-30',40,$3,$4)",
+         VALUES ($1,$2,$3,40,$4,$5)",
     )
     .bind(Uuid::new_v4())
     .bind(yer_asset_id)
+    .bind(NaiveDate::from_ymd_opt(year, 4, 30).unwrap())
     .bind(reversed_journal_id)
     .bind(actor_id)
     .execute(&pool)
@@ -234,9 +247,10 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     sqlx::query(
         "INSERT INTO gl_journal_entries
          (id, reference, description, journal_date, fiscal_period_id, currency, status, created_by)
-         VALUES ($1,'DR-VOIDED','Cancelled depreciation','2026-05-31',$2,'YER','voided',$3)",
+         VALUES ($1,'DR-VOIDED','Cancelled depreciation',$2,$3,'YER','voided',$4)",
     )
     .bind(cancelled_journal_id)
+    .bind(NaiveDate::from_ymd_opt(year, 5, 31).unwrap())
     .bind(period_id)
     .bind(actor_id)
     .execute(&pool)
@@ -246,10 +260,11 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
         "INSERT INTO asset_depreciation_runs
          (id, asset_id, depreciation_period_end, depreciation_amount, journal_entry_id,
           created_by, cancelled_at, cancelled_by, cancellation_reason)
-         VALUES ($1,$2,'2026-05-31',50,$3,$4,NOW(),$4,'Integration test cancellation')",
+         VALUES ($1,$2,$3,50,$4,$5,NOW(),$5,'Integration test cancellation')",
     )
     .bind(cancelled_run_id)
     .bind(yer_asset_id)
+    .bind(NaiveDate::from_ymd_opt(year, 5, 31).unwrap())
     .bind(cancelled_journal_id)
     .bind(actor_id)
     .execute(&pool)
@@ -271,11 +286,13 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
                AND pr.depreciation_period_end <= r.depreciation_period_end
                AND pr.cancelled_at IS NULL
          ) cumulative ON TRUE
-         WHERE r.depreciation_period_end BETWEEN '2026-01-01' AND '2026-12-31'
+         WHERE r.depreciation_period_end BETWEEN $1 AND $2
            AND r.cancelled_at IS NULL
          ORDER BY r.depreciation_period_end, a.transaction_currency
          LIMIT 1 OFFSET 0",
     )
+    .bind(period_start)
+    .bind(period_end)
     .fetch_all(&pool)
     .await
     .expect("query first report page");
@@ -288,6 +305,8 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
          WHERE r.depreciation_period_end BETWEEN '2026-01-01' AND '2026-12-31'
            AND r.cancelled_at IS NULL",
     )
+    .bind(period_start)
+    .bind(period_end)
     .fetch_one(&pool)
     .await
     .expect("count posted report rows");
@@ -303,6 +322,8 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
            AND r.cancelled_at IS NULL
          GROUP BY a.transaction_currency ORDER BY a.transaction_currency",
     )
+    .bind(period_start)
+    .bind(period_end)
     .fetch_all(&pool)
     .await
     .expect("query totals grouped by currency");
@@ -318,10 +339,11 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
         "SELECT SUM(r.depreciation_amount)::NUMERIC(20,4)::TEXT
          FROM asset_depreciation_runs r
          JOIN gl_journal_entries j ON j.id = r.journal_entry_id AND j.status = 'posted'
-         WHERE r.asset_id = $1 AND r.depreciation_period_end <= '2026-02-28'
+         WHERE r.asset_id = $1 AND r.depreciation_period_end <= $2
            AND r.cancelled_at IS NULL",
     )
     .bind(yer_asset_id)
+    .bind(yer_feb_date)
     .fetch_one(&pool)
     .await
     .expect("calculate cumulative posted depreciation");
