@@ -8,7 +8,6 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use crate::{
@@ -195,18 +194,42 @@ async fn depreciation_register(
         )
     })?;
 
-    let mut items = Vec::with_capacity(rows.len());
-    let mut totals: BTreeMap<String, (i64, Decimal)> = BTreeMap::new();
-    for row in rows {
-        let currency: String = row
-            .get::<String, _>("transaction_currency")
-            .trim()
-            .to_owned();
-        let amount: Decimal = row.get("depreciation_amount");
-        let total = totals.entry(currency.clone()).or_insert((0, Decimal::ZERO));
-        total.0 += 1;
-        total.1 += amount;
-        items.push(RegisterItem {
+    let totals = sqlx::query(
+        "SELECT a.transaction_currency AS currency,
+                COUNT(*)::BIGINT AS run_count,
+                COALESCE(SUM(r.depreciation_amount), 0)::NUMERIC(20,4) AS depreciation_amount
+         FROM asset_depreciation_runs r
+         JOIN gl_journal_entries j ON j.id = r.journal_entry_id AND j.status = 'posted'
+         JOIN assets a ON a.id = r.asset_id
+         WHERE r.depreciation_period_end BETWEEN $1 AND $2
+           AND r.cancelled_at IS NULL
+           AND ($3::UUID[] IS NULL OR a.branch_id = ANY($3))
+           AND ($4::UUID IS NULL OR a.branch_id = $4)
+           AND ($5::UUID IS NULL OR a.category_id = $5)
+           AND ($6::UUID IS NULL OR a.id = $6)
+         GROUP BY a.transaction_currency
+         ORDER BY a.transaction_currency",
+    )
+    .bind(query.period_start)
+    .bind(query.period_end)
+    .bind(branches)
+    .bind(query.branch_id)
+    .bind(query.category_id)
+    .bind(query.asset_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|details| {
+        tracing::error!(%details, "depreciation register totals query failed");
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "report_query_failed",
+            "Depreciation register totals could not be generated",
+        )
+    })?;
+
+    let items = rows
+        .into_iter()
+        .map(|row| RegisterItem {
             run_id: row.get("run_id"),
             asset_id: row.get("asset_id"),
             asset_code: row.get("asset_code"),
@@ -214,22 +237,21 @@ async fn depreciation_register(
             category: row.get("category_name"),
             branch: row.get("branch_name"),
             depreciation_period_end: row.get("depreciation_period_end"),
-            transaction_currency: currency,
-            depreciation_amount: amount,
+            transaction_currency: row.get::<String, _>("transaction_currency").trim().to_owned(),
+            depreciation_amount: row.get("depreciation_amount"),
             cumulative_depreciation: row.get("cumulative_depreciation"),
             journal_entry_id: row.get("journal_entry_id"),
             batch_id: row.get("batch_id"),
-        });
-    }
+        })
+        .collect();
+
     let period_totals_by_currency = totals
         .into_iter()
-        .map(
-            |(currency, (run_count, depreciation_amount))| CurrencyTotal {
-                currency,
-                run_count,
-                depreciation_amount,
-            },
-        )
+        .map(|row| CurrencyTotal {
+            currency: row.get("currency"),
+            run_count: row.get("run_count"),
+            depreciation_amount: row.get("depreciation_amount"),
+        })
         .collect();
 
     Ok(Json(RegisterResponse {
