@@ -49,7 +49,7 @@ BEGIN
         SELECT r.asset_id INTO target_asset_id
           FROM asset_depreciation_runs r
           JOIN assets a ON a.id = r.asset_id
-         WHERE r.id = NEW.source_id
+         WHERE r.journal_entry_id = NEW.id
          FOR UPDATE OF a;
         IF target_asset_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM asset_disposals
