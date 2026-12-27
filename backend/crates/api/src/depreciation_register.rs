@@ -179,7 +179,7 @@ async fn depreciation_register(
     )
     .bind(query.period_start)
     .bind(query.period_end)
-    .bind(branches)
+    .bind(branches.clone())
     .bind(query.branch_id)
     .bind(query.category_id)
     .bind(query.asset_id)
