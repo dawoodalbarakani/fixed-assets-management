@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 use uuid::Uuid;
 
@@ -9,7 +10,7 @@ async fn create_posted_journal(
     debit_account: Uuid,
     credit_account: Uuid,
     currency: &str,
-    journal_date: &str,
+    journal_date: NaiveDate,
 ) {
     sqlx::query(
         "INSERT INTO gl_journal_entries
@@ -151,14 +152,14 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let yer_jan_id = Uuid::new_v4();
     let yer_feb_id = Uuid::new_v4();
     let usd_jan_id = Uuid::new_v4();
-    create_posted_journal(&pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", "2026-01-31").await;
-    create_posted_journal(&pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", "2026-02-28").await;
-    create_posted_journal(&pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", "2026-01-31").await;
+    create_posted_journal(&pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", NaiveDate::from_ymd_opt(2026, 1, 31).unwrap()).await;
+    create_posted_journal(&pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()).await;
+    create_posted_journal(&pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", NaiveDate::from_ymd_opt(2026, 1, 31).unwrap()).await;
 
     for (asset_id, journal_id, date, amount) in [
-        (yer_asset_id, yer_jan_id, "2026-01-31", 10.0_f64),
-        (yer_asset_id, yer_feb_id, "2026-02-28", 20.0_f64),
-        (usd_asset_id, usd_jan_id, "2026-01-31", 5.0_f64),
+        (yer_asset_id, yer_jan_id, NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(), 10.0_f64),
+        (yer_asset_id, yer_feb_id, NaiveDate::from_ymd_opt(2026, 2, 28).unwrap(), 20.0_f64),
+        (usd_asset_id, usd_jan_id, NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(), 5.0_f64),
     ] {
         sqlx::query(
             "INSERT INTO asset_depreciation_runs
