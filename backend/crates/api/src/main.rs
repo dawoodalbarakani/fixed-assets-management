@@ -90,10 +90,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.clone(),
             auth::require_auth,
         ));
-    let protected_asset_disposal = asset_disposal::router().route_layer(middleware::from_fn_with_state(
-        state.clone(),
-        auth::require_auth,
-    ));
+    let protected_asset_disposal = asset_disposal::router().route_layer(
+        middleware::from_fn_with_state(state.clone(), auth::require_auth),
+    );
     let protected_password = password::router().route_layer(middleware::from_fn_with_state(
         state.clone(),
         auth::require_auth,
