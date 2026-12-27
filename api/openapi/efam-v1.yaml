@@ -684,6 +684,42 @@ paths:
         "403": { description: Admin or accountant role required }
         "404": { description: Asset not found in caller branch scope }
         "409": { description: Asset eligibility, prior posting, currency, mapping, fiscal period, or duplicate run validation failed }
+  /reports/depreciation-register:
+    get:
+      operationId: getDepreciationRegister
+      summary: List posted fixed-asset depreciation charges for a reporting period
+      description: Branch-scoped register of depreciation runs whose linked GL journals are posted. Draft, voided, cancelled and reversed journals are excluded. Cumulative depreciation is calculated from posted runs through each row's period end. Period totals are grouped by transaction currency; no FX translation or tax depreciation is applied.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: period_start
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: period_end
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: branch_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: category_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: asset_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200": { description: Paginated depreciation register with period totals by transaction currency }
+        "400": { description: Invalid date range or pagination }
+        "401": { description: Missing or invalid bearer token }
+        "403": { description: Requested branch is outside caller's branch grants }
   /reports/fixed-assets:
     get:
       operationId: getFixedAssetValuationReport
