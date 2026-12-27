@@ -149,7 +149,8 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let debit_account = Uuid::new_v4();
     let credit_account = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO gl_accounts (id, code, name, account_type) VALUES ($1,$2,'Report Debit','expense'), ($3,$4,'Report Credit','asset')",
+        "INSERT INTO gl_accounts (id, code, name, account_type)
+         VALUES ($1,$2,'Report Debit','expense'), ($3,$4,'Report Credit','asset')",
     )
     .bind(debit_account)
     .bind(format!("DR-{}", debit_account.simple()))
@@ -163,27 +164,48 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
     let yer_feb_id = Uuid::new_v4();
     let usd_jan_id = Uuid::new_v4();
     create_posted_journal(
-        &pool, yer_jan_id, period_id, actor_id, debit_account, credit_account, "YER", yer_jan_date,
+        &pool,
+        yer_jan_id,
+        period_id,
+        actor_id,
+        debit_account,
+        credit_account,
+        "YER",
+        yer_jan_date,
     )
     .await;
     create_posted_journal(
-        &pool, yer_feb_id, period_id, actor_id, debit_account, credit_account, "YER", yer_feb_date,
+        &pool,
+        yer_feb_id,
+        period_id,
+        actor_id,
+        debit_account,
+        credit_account,
+        "YER",
+        yer_feb_date,
     )
     .await;
     create_posted_journal(
-        &pool, usd_jan_id, period_id, actor_id, debit_account, credit_account, "USD", usd_jan_date,
+        &pool,
+        usd_jan_id,
+        period_id,
+        actor_id,
+        debit_account,
+        credit_account,
+        "USD",
+        usd_jan_date,
     )
     .await;
 
     for (asset_id, journal_id, date, amount) in [
-        (yer_asset_id, yer_jan_id, yer_jan_date, 10.0_f64),
-        (yer_asset_id, yer_feb_id, yer_feb_date, 20.0_f64),
-        (usd_asset_id, usd_jan_id, usd_jan_date, 5.0_f64),
+        (yer_asset_id, yer_jan_id, yer_jan_date, "10.0000"),
+        (yer_asset_id, yer_feb_id, yer_feb_date, "20.0000"),
+        (usd_asset_id, usd_jan_id, usd_jan_date, "5.0000"),
     ] {
         sqlx::query(
             "INSERT INTO asset_depreciation_runs
              (id, asset_id, depreciation_period_end, depreciation_amount, journal_entry_id, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6)",
+             VALUES ($1,$2,$3,$4::NUMERIC,$5,$6)",
         )
         .bind(Uuid::new_v4())
         .bind(asset_id)
