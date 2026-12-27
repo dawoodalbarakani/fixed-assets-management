@@ -372,7 +372,6 @@ async fn postgres_migrations_apply_and_protect_immutable_event_tables() {
             .expect("read journal after rollback");
     assert_eq!(rolled_back_status, "draft");
 
-
     // A disposal draft blocks posting any later depreciation journal for the same asset.
     sqlx::query(
         "INSERT INTO asset_disposals
