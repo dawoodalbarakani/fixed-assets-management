@@ -95,7 +95,7 @@ impl From<RegisterAssetRequest> for RegisterAsset {
 }
 
 #[derive(Serialize)]
-struct ApiError {
+pub(crate) struct ApiError {
     code: &'static str,
     message: &'static str,
 }
