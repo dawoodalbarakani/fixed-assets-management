@@ -150,3 +150,8 @@ This is the accounting foundation, not yet the complete fixed-asset posting inte
 ### Fixed asset valuation report
 
 - `GET /api/v1/reports/fixed-assets` returns a branch-scoped, as-of-date report with original cost, posted accumulated depreciation, and net book value. Filters include branch, category, status, and pagination. Page totals are grouped by transaction currency; the endpoint does not convert foreign currencies or calculate tax depreciation. Draft and cancelled depreciation runs are excluded, and an asset is valued at zero after a posted disposal/write-off date.
+
+
+### Depreciation register
+
+- `GET /api/v1/reports/depreciation-register` lists posted depreciation runs within a required inclusive period range. Optional filters include branch, category, and asset, with pagination. Each row includes its posted journal reference, period charge, and cumulative posted depreciation through that row's period end. Draft, voided, cancelled, and reversed journals are excluded. Period totals are grouped by transaction currency; no FX translation or tax depreciation is applied.
