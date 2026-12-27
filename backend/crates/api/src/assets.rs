@@ -113,7 +113,7 @@ fn can_register_assets(role: &str) -> bool {
 }
 
 /// None means global administrator access; Some(empty) means no branch access.
-async fn allowed_branches(
+pub(crate) async fn allowed_branches(
     state: &AppState,
     claims: &Claims,
 ) -> Result<Option<Vec<Uuid>>, (StatusCode, Json<ApiError>)> {
