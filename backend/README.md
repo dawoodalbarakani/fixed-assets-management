@@ -145,3 +145,8 @@ Initial API routes:
 - `POST /api/v1/gl/journals/{id}/post` (admin/accountant)
 
 This is the accounting foundation, not yet the complete fixed-asset posting integration. The asset acquisition, depreciation, disposal and write-off posting rules, reversal workflow, account mapping configuration, and financial reports remain subsequent phases. Fiscal periods are created explicitly; the system does not silently assume an accounting calendar.
+
+
+### Fixed asset valuation report
+
+- `GET /api/v1/reports/fixed-assets` returns a branch-scoped, as-of-date report with original cost, posted accumulated depreciation, and net book value. Filters include branch, category, status, and pagination. Page totals are grouped by transaction currency; the endpoint does not convert foreign currencies or calculate tax depreciation. Draft and cancelled depreciation runs are excluded, and an asset is valued at zero after a posted disposal/write-off date.
