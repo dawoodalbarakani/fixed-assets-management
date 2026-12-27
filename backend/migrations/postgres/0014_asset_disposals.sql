@@ -36,3 +36,29 @@ CREATE TABLE asset_disposals (
 CREATE UNIQUE INDEX uq_asset_disposals_active_asset
     ON asset_disposals(asset_id) WHERE status IN ('draft','posted');
 CREATE INDEX idx_asset_disposals_date ON asset_disposals(disposal_date);
+
+-- Do not allow depreciation journals to be posted after a disposal draft exists.
+-- This closes the race between preparing a disposal and posting an older depreciation draft.
+CREATE FUNCTION guard_depreciation_post_after_disposal() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    target_asset_id UUID;
+BEGIN
+    IF NEW.status = 'posted' AND OLD.status = 'draft'
+       AND NEW.source_type IN ('asset_depreciation', 'asset_depreciation_batch') THEN
+        SELECT asset_id INTO target_asset_id
+          FROM asset_depreciation_runs WHERE id = NEW.source_id;
+        IF target_asset_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM asset_disposals
+             WHERE asset_id = target_asset_id AND status IN ('draft', 'posted')
+        ) THEN
+            RAISE EXCEPTION 'depreciation cannot be posted after an asset disposal draft exists';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_guard_depreciation_post_after_disposal
+BEFORE UPDATE OF status ON gl_journal_entries
+FOR EACH ROW EXECUTE FUNCTION guard_depreciation_post_after_disposal();
