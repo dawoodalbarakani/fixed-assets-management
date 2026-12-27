@@ -884,7 +884,7 @@ paths:
     post:
       operationId: transitionAssetLifecycle
       summary: Activate an asset or start/complete maintenance
-      description: Branch-scoped, optimistic-concurrency-protected transition. Disposal and write-off are intentionally excluded until their accounting postings are implemented.
+      description: Branch-scoped, optimistic-concurrency-protected transition for activation and maintenance only. Disposal and write-off status changes are exclusively performed by the journal-backed disposal endpoints.
       security:
         - bearerAuth: []
       parameters:
