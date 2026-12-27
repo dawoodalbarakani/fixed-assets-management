@@ -117,14 +117,14 @@ async fn fixed_asset_report(
                 "Branch authorization could not be checked",
             )
         })?;
-    if let (Some(branch_id), Some(allowed)) = (query.branch_id, branches.as_ref()) {
-        if !allowed.contains(&branch_id) {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "branch_access_denied",
-                "You are not assigned to the requested branch",
-            ));
-        }
+    if let (Some(branch_id), Some(allowed)) = (query.branch_id, branches.as_ref())
+        && !allowed.contains(&branch_id)
+    {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "branch_access_denied",
+            "You are not assigned to the requested branch",
+        ));
     }
     let rows = sqlx::query(
         "SELECT a.id, a.asset_code, a.name, c.name AS category_name, b.name AS branch_name,
