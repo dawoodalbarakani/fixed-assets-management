@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { Activity, Archive, ArrowLeftRight, BarChart3, Bell, Building2, ChevronDown, ChevronsUpDown, Command, FileChartColumn, FolderTree, LayoutDashboard, Menu, Package, PanelLeftClose, PanelLeftOpen, Search, Settings, ShieldCheck, Tags, Truck, Users, Wallet, X } from 'lucide-react'
+import { Activity, Archive, ArrowLeftRight, Bell, Building2, ChevronsUpDown, Command, FileChartColumn, FolderTree, LayoutDashboard, Menu, Package, PanelLeftClose, PanelLeftOpen, Search, Settings, ShieldCheck, Truck, Users, X } from 'lucide-react'
 import { Button } from '@/components/ui/primitives'
 import { cn } from '@/lib/utils'
 import { getToken, clearToken } from '@/lib/api'
 
-const sections = [
+type NavItem = readonly [label: string, to: string, icon: keyof typeof icons]\ntype NavSection = { title: string; items: readonly NavItem[] }\nconst sections: readonly NavSection[] = [
  { title:'Workspace', items:[['Overview','/','LayoutDashboard'],['Asset register','/assets','Package'],['Categories','/categories','FolderTree'],['Locations & branches','/locations','Building2']] },
  { title:'Financials', items:[['Depreciation','/depreciation','Activity'],['Asset valuation','/reports/valuation','FileChartColumn'],['Journal integration','/accounting','ArrowLeftRight']] },
  { title:'Operations', items:[['Inventory & audits','/inventory','Archive'],['Custody','/custody','Users'],['Vendors','/vendors','Truck']] },
