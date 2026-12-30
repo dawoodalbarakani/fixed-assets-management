@@ -6,7 +6,8 @@ import { cn } from '@/lib/utils'
 import { getToken, clearToken } from '@/lib/api'
 
 type NavItem = readonly [label: string, to: string, icon: keyof typeof icons]
-type NavSection = { title: string; items: readonly NavItem[] }\nconst sections: readonly NavSection[] = [
+type NavSection = { title: string; items: readonly NavItem[] }
+const sections: readonly NavSection[] = [
  { title:'Workspace', items:[['Overview','/','LayoutDashboard'],['Asset register','/assets','Package'],['Categories','/categories','FolderTree'],['Locations & branches','/locations','Building2']] },
  { title:'Financials', items:[['Depreciation','/depreciation','Activity'],['Asset valuation','/reports/valuation','FileChartColumn'],['Journal integration','/accounting','ArrowLeftRight']] },
  { title:'Operations', items:[['Inventory & audits','/inventory','Archive'],['Custody','/custody','Users'],['Vendors','/vendors','Truck']] },
