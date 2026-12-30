@@ -2,9 +2,10 @@ import { createRootRoute, createRoute, createRouter } from '@tanstack/react-rout
 import { AppShell } from '@/components/app-shell'
 import { DashboardPage } from '@/pages/dashboard'
 import { ModulePage } from '@/pages/module-page'
+import { AssetRegisterPage } from '@/pages/asset-register'
 const rootRoute=createRootRoute({component:AppShell})
 const dashboardRoute=createRoute({getParentRoute:()=>rootRoute,path:'/',component:DashboardPage})
-const assetsRoute=createRoute({getParentRoute:()=>rootRoute,path:'/assets',component:()=> <ModulePage title="Asset register" description="Register, classify and manage the organization's fixed assets." columns={['Asset code','Description','Category','Location','Status','Custodian']}/>})
+const assetsRoute=createRoute({getParentRoute:()=>rootRoute,path:'/assets',component:AssetRegisterPage})
 const categoriesRoute=createRoute({getParentRoute:()=>rootRoute,path:'/categories',component:()=> <ModulePage title="Asset categories" description="Maintain asset classes, accounting defaults and depreciation policies." columns={['Category code','Category name','Useful life','Depreciation method','Asset count']}/>})
 const locationsRoute=createRoute({getParentRoute:()=>rootRoute,path:'/locations',component:()=> <ModulePage title="Locations & branches" description="Manage organizational branches and physical asset locations." columns={['Branch code','Branch name','Parent branch','Manager','Asset count']}/>})
 const depreciationRoute=createRoute({getParentRoute:()=>rootRoute,path:'/depreciation',component:()=> <ModulePage title="Depreciation" description="Review depreciation schedules, calculate periodic charges and control posting." columns={['Run number','Period','Assets','Depreciation amount','Status']}/>})
