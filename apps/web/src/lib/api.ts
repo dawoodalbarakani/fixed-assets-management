@@ -3,21 +3,50 @@ export type Asset = {
   acquisition_date: string; transaction_currency: string; original_cost: string | number;
   accumulated_depreciation: string | number; net_book_value: string | number; disposed_as_of_date: boolean;
 }
+export type RegisteredAsset = {
+  id: string; asset_code: string; name: string; category_id: string; branch_id: string;
+  acquisition_date: string; available_for_use_date: string; original_cost: string | number;
+  transaction_currency: string; residual_value: string | number; useful_life_months: number;
+  status: 'draft' | 'active' | 'under_maintenance' | 'disposed' | 'written_off'; version: number;
+}
+export type AssetPage = { items: RegisteredAsset[]; limit: number; offset: number }
+export type MasterData = { id: string; code: string; name: string }
+export type RegisterAssetInput = {
+  asset_code: string; name: string; category_id: string; branch_id: string;
+  acquisition_date: string; available_for_use_date: string; original_cost: string;
+  transaction_currency: string; residual_value: string; useful_life_months: number;
+}
 export type CurrencyTotal = { currency: string; asset_count: number; original_cost: string | number; accumulated_depreciation: string | number; net_book_value: string | number }
 export type AssetReport = { as_of_date: string; items: Asset[]; page_totals_by_currency: CurrencyTotal[]; total_count: number; limit: number; offset: number; valuation_basis: string }
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 export const getToken = () => sessionStorage.getItem('efam_access_token') ?? ''
 export const setToken = (value: string) => sessionStorage.setItem('efam_access_token', value)
 export const clearToken = () => sessionStorage.removeItem('efam_access_token')
-export async function getAssetReport(params: { as_of_date?: string; limit?: number; offset?: number; branch_id?: string; category_id?: string; status?: string }, signal?: AbortSignal): Promise<AssetReport> {
-  const query = new URLSearchParams()
-  Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== '') query.set(key, String(value)) })
-  const response = await fetch(`${API_BASE}/api/v1/reports/fixed-assets?${query}`, {
-    headers: { Authorization: `Bearer ${getToken()}`, Accept: 'application/json' }, signal,
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(\`\${API_BASE}\${path}\`, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(getToken() ? { Authorization: \`Bearer \${getToken()}\` } : {}),
+      ...init.headers,
+    },
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(body?.message ?? (response.status === 401 ? 'Your session has expired.' : `Request failed with status ${response.status}.`))
+    throw new Error(body?.message ?? (response.status === 401 ? 'Your session has expired. Sign in again.' : response.status === 403 ? 'Your role or branch access does not permit this action.' : \`Request failed with status \${response.status}.\`))
   }
-  return response.json() as Promise<AssetReport>
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+export const getAssets = (limit = 25, offset = 0, signal?: AbortSignal) =>
+  request<AssetPage>(\`/api/v1/assets?limit=\${limit}&offset=\${offset}\`, { signal })
+export const getBranches = (signal?: AbortSignal) => request<MasterData[]>('/api/v1/branches', { signal })
+export const getCategories = (signal?: AbortSignal) => request<MasterData[]>('/api/v1/asset-categories', { signal })
+export const registerAsset = (input: RegisterAssetInput) =>
+  request<RegisteredAsset>('/api/v1/assets', { method: 'POST', body: JSON.stringify(input) })
+export async function getAssetReport(params: { as_of_date?: string; limit?: number; offset?: number; branch_id?: string; category_id?: string; status?: string }, signal?: AbortSignal): Promise<AssetReport> {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== '') query.set(key, String(value)) })
+  return request<AssetReport>(\`/api/v1/reports/fixed-assets?\${query}\`, { signal })
 }
