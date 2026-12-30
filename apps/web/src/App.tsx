@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Activity, ArrowDownRight, ArrowUpRight, Bell, Building2, CalendarDays, ChevronDown, CircleHelp, Command, Download, FileBarChart, LayoutDashboard, Package, Search, Settings2, ShieldCheck, Wallet, RefreshCw, AlertCircle, CheckCircle2, LockKeyhole } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 
@@ -103,7 +103,7 @@ function App() {
     </main>
   </div>;
 }
-function Kpi({title,value,note,icon,tone}:{title:string;value:string;note:string;icon:React.ReactNode;tone:string}) {
+function Kpi({title,value,note,icon,tone}:{title:string;value:string;note:string;icon:ReactNode;tone:string}) {
   return <div className="kpi-card"><div className="kpi-top"><span>{title}</span><div className={`kpi-icon ${tone}`}>{icon}</div></div><strong>{value}</strong><small>{note}</small></div>;
 }
 export default App;
