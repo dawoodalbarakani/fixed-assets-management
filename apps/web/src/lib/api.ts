@@ -50,3 +50,16 @@ export async function getAssetReport(params: { as_of_date?: string; limit?: numb
   Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== '') query.set(key, String(value)) })
   return request<AssetReport>(\`/api/v1/reports/fixed-assets?\${query}\`, { signal })
 }
+export type LoginResponse = { access_token: string; token_type: 'Bearer'; expires_in: number; user: { id: string; username: string; role: string } }
+export const login = (username: string, password: string) =>
+  fetch(\`\${API_BASE}/api/v1/auth/login\`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ username, password }),
+  }).then(async response => {
+    if (!response.ok) {
+      const body = await response.json().catch(() => null)
+      throw new Error(body?.message ?? 'Sign-in failed. Check your credentials and try again.')
+    }
+    return response.json() as Promise<LoginResponse>
+  })
