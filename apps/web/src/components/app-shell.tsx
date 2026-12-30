@@ -5,12 +5,13 @@ import { Button } from '@/components/ui/primitives'
 import { cn } from '@/lib/utils'
 import { getToken, clearToken } from '@/lib/api'
 
-type NavItem = readonly [label: string, to: string, icon: keyof typeof icons]\ntype NavSection = { title: string; items: readonly NavItem[] }\nconst sections: readonly NavSection[] = [
+type NavItem = readonly [label: string, to: string, icon: keyof typeof icons]
+type NavSection = { title: string; items: readonly NavItem[] }\nconst sections: readonly NavSection[] = [
  { title:'Workspace', items:[['Overview','/','LayoutDashboard'],['Asset register','/assets','Package'],['Categories','/categories','FolderTree'],['Locations & branches','/locations','Building2']] },
  { title:'Financials', items:[['Depreciation','/depreciation','Activity'],['Asset valuation','/reports/valuation','FileChartColumn'],['Journal integration','/accounting','ArrowLeftRight']] },
  { title:'Operations', items:[['Inventory & audits','/inventory','Archive'],['Custody','/custody','Users'],['Vendors','/vendors','Truck']] },
  { title:'Administration', items:[['Users & roles','/admin/users','ShieldCheck'],['Settings','/settings','Settings']] },
-] as const
+]
 const icons = {LayoutDashboard,Package,FolderTree,Building2,Activity,FileChartColumn,ArrowLeftRight,Archive,Users,Truck,ShieldCheck,Settings} as const
 export function AppShell(){
  const [collapsed,setCollapsed]=useState(false),[mobileOpen,setMobileOpen]=useState(false)
