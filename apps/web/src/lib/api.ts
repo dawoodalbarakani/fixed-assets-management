@@ -23,24 +23,24 @@ export const getToken = () => sessionStorage.getItem('efam_access_token') ?? ''
 export const setToken = (value: string) => sessionStorage.setItem('efam_access_token', value)
 export const clearToken = () => sessionStorage.removeItem('efam_access_token')
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(\`\${API_BASE}\${path}\`, {
+  const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       Accept: 'application/json',
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(getToken() ? { Authorization: \`Bearer \${getToken()}\` } : {}),
+      ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
       ...init.headers,
     },
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(body?.message ?? (response.status === 401 ? 'Your session has expired. Sign in again.' : response.status === 403 ? 'Your role or branch access does not permit this action.' : \`Request failed with status \${response.status}.\`))
+    throw new Error(body?.message ?? (response.status === 401 ? 'Your session has expired. Sign in again.' : response.status === 403 ? 'Your role or branch access does not permit this action.' : `Request failed with status ${response.status}.`))
   }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
 export const getAssets = (limit = 25, offset = 0, signal?: AbortSignal) =>
-  request<AssetPage>(\`/api/v1/assets?limit=\${limit}&offset=\${offset}\`, { signal })
+  request<AssetPage>(`/api/v1/assets?limit=${limit}&offset=${offset}`, { signal })
 export const getBranches = (signal?: AbortSignal) => request<MasterData[]>('/api/v1/branches', { signal })
 export const getCategories = (signal?: AbortSignal) => request<MasterData[]>('/api/v1/asset-categories', { signal })
 export const registerAsset = (input: RegisterAssetInput) =>
@@ -48,11 +48,11 @@ export const registerAsset = (input: RegisterAssetInput) =>
 export async function getAssetReport(params: { as_of_date?: string; limit?: number; offset?: number; branch_id?: string; category_id?: string; status?: string }, signal?: AbortSignal): Promise<AssetReport> {
   const query = new URLSearchParams()
   Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== '') query.set(key, String(value)) })
-  return request<AssetReport>(\`/api/v1/reports/fixed-assets?\${query}\`, { signal })
+  return request<AssetReport>(`/api/v1/reports/fixed-assets?${query}`, { signal })
 }
 export type LoginResponse = { access_token: string; token_type: 'Bearer'; expires_in: number; user: { id: string; username: string; role: string } }
 export const login = (username: string, password: string) =>
-  fetch(\`\${API_BASE}/api/v1/auth/login\`, {
+  fetch(`${API_BASE}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ username, password }),
