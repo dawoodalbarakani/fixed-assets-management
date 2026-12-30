@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, ArrowDownRight, ArrowUpRight, CalendarDays, CircleDollarSign, Download, Package, RefreshCw, Wallet } from 'lucide-react'
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
@@ -42,4 +42,4 @@ export function DashboardPage(){
   <p className="text-[11px] leading-relaxed text-muted-foreground">{report?.valuation_basis}</p>
  </div>
 }
-function Metric({title,value,detail,icon}:{title:string;value:string;detail:string;icon:React.ReactNode}){return <Card><CardContent className="p-5"><div className="flex items-center justify-between text-xs font-medium text-muted-foreground">{title}<span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary">{icon}</span></div><div className="mt-3 text-2xl font-semibold tracking-tight">{value}</div><p className="mt-1 text-[11px] text-muted-foreground">{detail}</p></CardContent></Card>}
+function Metric({title,value,detail,icon}:{title:string;value:string;detail:string;icon:ReactNode}){return <Card><CardContent className="p-5"><div className="flex items-center justify-between text-xs font-medium text-muted-foreground">{title}<span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary">{icon}</span></div><div className="mt-3 text-2xl font-semibold tracking-tight">{value}</div><p className="mt-1 text-[11px] text-muted-foreground">{detail}</p></CardContent></Card>}
