@@ -63,3 +63,14 @@ export const login = (username: string, password: string) =>
     }
     return response.json() as Promise<LoginResponse>
   })
+
+export type MasterDataInput = { code: string; name: string }
+export type CreatedMasterData = MasterData & { is_active: boolean }
+export const createBranch = (input: MasterDataInput) =>
+  request<CreatedMasterData>('/api/v1/admin/branches', { method: 'POST', body: JSON.stringify(input) })
+export const createCategory = (input: MasterDataInput) =>
+  request<CreatedMasterData>('/api/v1/admin/asset-categories', { method: 'POST', body: JSON.stringify(input) })
+export const setBranchActive = (id: string, is_active: boolean) =>
+  request<void>(`/api/v1/admin/branches/${id}`, { method: 'PATCH', body: JSON.stringify({ is_active }) })
+export const setCategoryActive = (id: string, is_active: boolean) =>
+  request<void>(`/api/v1/admin/asset-categories/${id}`, { method: 'PATCH', body: JSON.stringify({ is_active }) })
