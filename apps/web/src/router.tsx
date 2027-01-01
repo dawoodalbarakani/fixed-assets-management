@@ -4,12 +4,13 @@ import { DashboardPage } from '@/pages/dashboard'
 import { ModulePage } from '@/pages/module-page'
 import { AssetRegisterPage } from '@/pages/asset-register'
 import { MasterDataPage } from '@/pages/master-data'
+import { DepreciationPage } from '@/pages/depreciation'
 const rootRoute=createRootRoute({component:AppShell})
 const dashboardRoute=createRoute({getParentRoute:()=>rootRoute,path:'/',component:DashboardPage})
 const assetsRoute=createRoute({getParentRoute:()=>rootRoute,path:'/assets',component:AssetRegisterPage})
 const categoriesRoute=createRoute({getParentRoute:()=>rootRoute,path:'/categories',component:()=> <MasterDataPage kind="category"/>})
 const locationsRoute=createRoute({getParentRoute:()=>rootRoute,path:'/locations',component:()=> <MasterDataPage kind="branch"/>})
-const depreciationRoute=createRoute({getParentRoute:()=>rootRoute,path:'/depreciation',component:()=> <ModulePage title="Depreciation" description="Review depreciation schedules, calculate periodic charges and control posting." columns={['Run number','Period','Assets','Depreciation amount','Status']}/>})
+const depreciationRoute=createRoute({getParentRoute:()=>rootRoute,path:'/depreciation',component:DepreciationPage})
 const valuationRoute=createRoute({getParentRoute:()=>rootRoute,path:'/reports/valuation',component:()=> <ModulePage title="Asset valuation" description="As-of-date valuation, cost, accumulated depreciation and net book value." columns={['As of date','Branch','Category','Currency','Original cost','Accumulated depreciation','NBV']}/>})
 const accountingRoute=createRoute({getParentRoute:()=>rootRoute,path:'/accounting',component:()=> <ModulePage title="Journal integration" description="Review accounting events and controlled general-ledger posting." columns={['Journal reference','Posting date','Source','Debit','Credit','Status']}/>})
 const inventoryRoute=createRoute({getParentRoute:()=>rootRoute,path:'/inventory',component:()=> <ModulePage title="Inventory & audits" description="Plan physical verification campaigns and reconcile asset records." columns={['Campaign','Branch','Scheduled date','Assets expected','Progress','Status']}/>})
