@@ -1,38 +1,38 @@
-name: Format Rust
+name: Rust formatting check
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "backend/**/*.rs"
+      - "backend/Cargo.toml"
+      - "backend/Cargo.lock"
+      - ".github/workflows/format-rust.yml"
+  pull_request:
+    paths:
+      - "backend/**/*.rs"
+      - "backend/Cargo.toml"
+      - "backend/Cargo.lock"
+      - ".github/workflows/format-rust.yml"
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
+
+concurrency:
+  group: rust-format-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   format:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: Apply workspace formatting
-        working-directory: backend
-        run: cargo fmt --all
-      - name: Commit formatting and dispatch backend CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add backend
-            git commit -m "style(rust): apply rustfmt to depreciation batch"
-            git push origin HEAD:main
-          fi
-          curl --fail-with-body -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            https://api.github.com/repos/${{ github.repository }}/actions/workflows/rust-backend.yml/dispatches \
-            -d '{"ref":"main"}'
+      - name: Check workspace formatting
+        run: cargo fmt --all -- --check
