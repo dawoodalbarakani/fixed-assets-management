@@ -167,9 +167,9 @@ async fn depreciation_register_includes_only_posted_runs_and_groups_totals_by_cu
          VALUES ($1,$2,'Report Debit','expense'), ($3,$4,'Report Credit','asset')",
     )
     .bind(debit_account)
-    .bind(format!("DR-{}", debit_account.simple()))
+    .bind(format!("DR-{}", &debit_account.simple().to_string()[..12]))
     .bind(credit_account)
-    .bind(format!("CR-{}", credit_account.simple()))
+    .bind(format!("CR-{}", &credit_account.simple().to_string()[..12]))
     .execute(&pool)
     .await
     .expect("insert report test accounts");

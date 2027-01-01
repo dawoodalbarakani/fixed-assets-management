@@ -1,9 +1,4 @@
-use axum::{
-    Extension, Json, Router,
-    extract::State,
-    http::StatusCode,
-    routing::{get, post},
-};
+use axum::{Extension, Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
@@ -25,6 +20,14 @@ struct CategoryResponse {
     name: String,
 }
 
+#[derive(Serialize)]
+struct AdminMasterDataResponse {
+    id: Uuid,
+    code: String,
+    name: String,
+    is_active: bool,
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/branches", get(list_branches))
@@ -33,12 +36,18 @@ pub(crate) fn router() -> Router<AppState> {
 
 pub(crate) fn admin_router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/admin/branches", post(create_branch))
+        .route(
+            "/api/v1/admin/branches",
+            get(list_admin_branches).post(create_branch),
+        )
         .route(
             "/api/v1/admin/branches/{id}",
             axum::routing::patch(set_branch_active),
         )
-        .route("/api/v1/admin/asset-categories", post(create_category))
+        .route(
+            "/api/v1/admin/asset-categories",
+            get(list_admin_categories).post(create_category),
+        )
         .route(
             "/api/v1/admin/asset-categories/{id}",
             axum::routing::patch(set_category_active),
@@ -217,6 +226,47 @@ async fn set_master_data_active(
         StatusCode::SERVICE_UNAVAILABLE
     })?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_admin_branches(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<AdminMasterDataResponse>>, StatusCode> {
+    list_admin_master_data(&state, true).await
+}
+
+async fn list_admin_categories(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<AdminMasterDataResponse>>, StatusCode> {
+    list_admin_master_data(&state, false).await
+}
+
+async fn list_admin_master_data(
+    state: &AppState,
+    branch: bool,
+) -> Result<Json<Vec<AdminMasterDataResponse>>, StatusCode> {
+    let table = if branch {
+        "branches"
+    } else {
+        "asset_categories"
+    };
+    let query = format!("SELECT id, code, name, is_active FROM {table} ORDER BY code, id");
+    let rows = sqlx::query(&query)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "admin master data list query failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| AdminMasterDataResponse {
+                id: row.get("id"),
+                code: row.get("code"),
+                name: row.get("name"),
+                is_active: row.get("is_active"),
+            })
+            .collect(),
+    ))
 }
 
 async fn list_branches(
