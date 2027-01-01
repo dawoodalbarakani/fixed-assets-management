@@ -78,3 +78,17 @@ export const setCategoryActive = (id: string, is_active: boolean) =>
 
 export const getAdminBranches = (signal?: AbortSignal) => request<AdminMasterData[]>('/api/v1/admin/branches', { signal })
 export const getAdminCategories = (signal?: AbortSignal) => request<AdminMasterData[]>('/api/v1/admin/asset-categories', { signal })
+
+export type DepreciationPreviewItem = { asset_id: string; asset_code: string; asset_name: string; depreciation_amount_yer: string | number }
+export type DepreciationPreview = { period_end: string; currency: 'YER'; item_count: number; total_depreciation_yer: string | number; items: DepreciationPreviewItem[] }
+export type DepreciationBatchItem = { asset_id: string; run_id: string; journal_entry_id: string; amount_yer: string | number }
+export type DepreciationBatch = { batch_id: string; period_end: string; currency: 'YER'; status: 'draft' | 'posted'; item_count: number; total_depreciation_yer: string | number; items: DepreciationBatchItem[] }
+export type DepreciationBatchAction = { batch_id: string; status: 'posted' | 'cancelled'; item_count: number }
+export const previewDepreciationBatch = (period_end: string, asset_ids: string[]) =>
+  request<DepreciationPreview>('/api/v1/depreciation/batches/preview', { method: 'POST', body: JSON.stringify({ period_end, asset_ids }) })
+export const createDepreciationBatch = (period_end: string, asset_ids: string[]) =>
+  request<DepreciationBatch>('/api/v1/depreciation/batches', { method: 'POST', body: JSON.stringify({ period_end, asset_ids }) })
+export const postDepreciationBatch = (batch_id: string) =>
+  request<DepreciationBatchAction>(`/api/v1/depreciation/batches/${batch_id}/post`, { method: 'POST' })
+export const cancelDepreciationBatch = (batch_id: string, reason: string) =>
+  request<DepreciationBatchAction>(`/api/v1/depreciation/batches/${batch_id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) })
