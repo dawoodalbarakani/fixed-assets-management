@@ -17,7 +17,7 @@ export function DepreciationPage() {
   const selectedIds = useMemo(() => selected.filter(id => eligible.some(asset => asset.id === id)), [eligible, selected])
   const previewMutation = useMutation({ mutationFn: () => previewDepreciationBatch(periodEnd, selectedIds), onSuccess: data => { setPreview(data); setDraft(null) } })
   const createMutation = useMutation({ mutationFn: () => createDepreciationBatch(periodEnd, selectedIds), onSuccess: data => { setDraft(data); setPreview(null) } })
-  const postMutation = useMutation({ mutationFn: () => postDepreciationBatch(draft!.batch_id), onSuccess: data => { setDraft(current => current ? { ...current, status: 'posted' } : current); queryClient.invalidateQueries({ queryKey: ['depreciation-assets'] }); setCancelReason('') } })
+  const postMutation = useMutation({ mutationFn: () => postDepreciationBatch(draft!.batch_id), onSuccess: () => { setDraft(current => current ? { ...current, status: 'posted' } : current); queryClient.invalidateQueries({ queryKey: ['depreciation-assets'] }); setCancelReason('') } })
   const cancelMutation = useMutation({ mutationFn: () => cancelDepreciationBatch(draft!.batch_id, cancelReason.trim()), onSuccess: () => { setDraft(null); setPreview(null); setCancelReason('') } })
   const error = previewMutation.error ?? createMutation.error ?? postMutation.error ?? cancelMutation.error
   const busy = previewMutation.isPending || createMutation.isPending || postMutation.isPending || cancelMutation.isPending
